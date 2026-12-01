@@ -1,9 +1,10 @@
 """SQLite storage primitives. Each operation owns its connection and transaction."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 from pathlib import Path
 import sqlite3
+import threading
 
 
 DATABASE_NAME = "allprotocol.sqlite3"
@@ -11,6 +12,14 @@ _MODBUS_PLANS = {"modbus-tcp", "modbus-rtu", "modbus-rtu-tcp"}
 SCHEMA_VERSION = 1
 APPLICATION_ID = 0x41505254
 SQLITE_HEADER = b"SQLite format 3\x00"
+
+# Creating the database file is not safe to do concurrently. On Windows two
+# connections racing to open the same zero-length file can leave one of them
+# holding a read-only handle, and every later write fails with "attempt to
+# write a readonly database" - which is what made concurrent first-time writers
+# lose records. Only the creation path is serialized; steady-state access keeps
+# its existing concurrency.
+_SETUP_LOCK = threading.Lock()
 
 SCHEMA = (
     "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -76,15 +85,24 @@ def validate(connection):
         raise ValueError("SQLite 数据库格式或版本无法识别")
 
 
+def _needs_setup(path: Path) -> bool:
+    """True while the file is absent or still zero-length, i.e. uninitialized."""
+    try:
+        return path.stat().st_size == 0
+    except FileNotFoundError:
+        return True
+
+
 @contextmanager
 def connect(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = None
     try:
-        connection = sqlite3.connect(path, timeout=5)
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("BEGIN IMMEDIATE")
-        initialize(connection)
+        with _SETUP_LOCK if _needs_setup(path) else nullcontext():
+            connection = sqlite3.connect(path, timeout=5)
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("BEGIN IMMEDIATE")
+            initialize(connection)
         kind = get_meta(connection, "kind")
         if kind not in (None, "local"):
             raise ValueError("本地数据目录中的 SQLite 文件不是本地数据库")
