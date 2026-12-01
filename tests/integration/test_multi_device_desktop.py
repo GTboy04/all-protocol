@@ -17,6 +17,7 @@ from all_protocol.application.contracts import (
     ProtocolRegistration, ReadUpdate, TableReadUpdate,
 )
 from all_protocol.application.sampling import Quality
+from all_protocol.application.recording import Recording
 from all_protocol.point_tables import PointDefinition, PointTable
 from all_protocol.project import Project, ProjectDevice, ProjectFile, ProjectWorkspace
 from all_protocol.storage import ConnectionProfile
@@ -324,3 +325,69 @@ def test_draft_cannot_overwrite_live_device_connection_parameters(devices):
     assert not home._capture_client() and "先断开" in errors[-1]
     assert next(item.profile for item in workspace.project.devices if item.id == "s7") == original
     window._form.connection.host.clear()
+
+
+def test_recording_puts_every_device_in_one_file(devices, tmp_path):
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    path = tmp_path / "session.aprec"
+
+    assert window.start_recording(path)
+    assert window.record_button.text() == "停止录制"
+    first = {device: window._sample_stores[device].samples[f"{device}-table", f"{device}-point"].request_id
+             for device in ("mb", "s7")}
+    wait_for(lambda: all(window._sample_stores[device].samples[f"{device}-table", f"{device}-point"].request_id
+                         > first[device] for device in ("mb", "s7")))
+    assert window.stop_recording()
+    assert window.record_button.text() == "开始录制"
+
+    with Recording(path) as recording:
+        devices_seen = {item.device_id for item in recording.devices()}
+        samples = tuple(recording.samples())
+        assert not recording.interrupted
+        assert recording.meta.end_reason == "用户停止"
+
+    assert devices_seen == {"mb", "s7"}, "the bound device must not be the only one recorded"
+    assert {item.device_id for item in samples} == {"mb", "s7"}
+    assert all(item.quality == "有效" for item in samples)
+
+
+def test_recording_marks_a_disconnect_as_a_gap(devices, tmp_path):
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    path = tmp_path / "drop.aprec"
+
+    assert window.start_recording(path)
+    window.disconnect_all_button.click()
+    wait_for(lambda: all(state.connection != ConnectionState.ONLINE
+                         for state in window._device_states.values()))
+    assert window.stop_recording()
+
+    with Recording(path) as recording:
+        gaps = recording.gaps()
+        marks = recording.marks()
+    assert {gap.reason for gap in gaps} == {"设备断开"}
+    assert {gap.device_id for gap in gaps} == {"mb", "s7"}
+    assert any(mark.kind == "异常" for mark in marks) or marks == ()
+
+
+def test_closing_the_workbench_finishes_an_open_recording(devices, tmp_path):
+    app, home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    path = tmp_path / "shutdown.aprec"
+    assert window.start_recording(path)
+    bridge = window._bridge
+
+    def discard():
+        dialog = app.activeModalWidget()
+        next(button for button in dialog.buttons()
+             if dialog.buttonRole(button) == QMessageBox.ButtonRole.DestructiveRole).click()
+
+    QTimer.singleShot(0, discard)
+    home.project_window.close()
+    wait_for(lambda: not bridge._thread.is_alive())
+    assert window._recorder is None
+
+    with Recording(path) as recording:
+        assert not recording.interrupted, "a normal exit must not look like a crash"
+        assert recording.meta.end_reason == "程序退出"

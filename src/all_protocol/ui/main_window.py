@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QCloseEvent, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox, QSplitter,
     QStackedWidget, QTableView, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -18,6 +18,7 @@ from ..application.contracts import (
 )
 from ..application.recovery import RecoveryPolicy
 from ..application.projection import RuntimeProjection
+from ..application.recorder import Recorder
 from ..application.diagnostics import DiagnosticRow, verification_summary, write_evidence_lines
 from ..application.binary import binary_text, bit_pattern, target_kind
 from ..application.journal import LogRetention, RetainedLog
@@ -185,6 +186,7 @@ def _journal_row(entry: JournalEntry) -> tuple[str, ...]:
 class MainWindow(QMainWindow):
     workspace_changed = Signal()
     stopped = Signal()
+    recording_failed = Signal(str)
 
     def __init__(self, bridge: IoBridge, protocols: tuple[DesktopProtocol, ...],
                  history: LocalHistory | None = None, return_home: Callable[[], None] | None = None,
@@ -205,6 +207,10 @@ class MainWindow(QMainWindow):
         self._pending_removals = {}
         self._history = history
         self._journal_writer: JournalWriter | None = None
+        self._recorder: Recorder | None = None
+        # Identity of the (devices, point_tables) pair last handed to the
+        # recorder; both are replaced wholesale on edit, so identity is cheap.
+        self._recording_signature = None
         self._project_mode = bool(getattr(history, "project_mode", False))
         self._return_home = return_home
         self._embedded = embedded
@@ -250,6 +256,11 @@ class MainWindow(QMainWindow):
         self.connection_button.setMinimumWidth(96)
         self.recovery_button = QPushButton("断线恢复…")
         self.recovery_button.clicked.connect(self._edit_recovery)
+        self.record_button = QPushButton("开始录制")
+        self.record_button.clicked.connect(self._toggle_recording)
+        self.record_status = QLabel()
+        self.record_status.setObjectName("resultContext")
+        self.recording_failed.connect(self._recording_failed, Qt.ConnectionType.QueuedConnection)
         self.connection_status = QLabel()
         self.connection_status.setObjectName("connectionStatus")
         self.read_button = QPushButton("读取")
@@ -481,6 +492,11 @@ class MainWindow(QMainWindow):
         settings.addWidget(self.connection_forms, 1)
         if not self._embedded:
             settings.addWidget(self.connection_button, alignment=Qt.AlignmentFlag.AlignBottom)
+        if not self._managed:
+            # Recording needs the project's device set; say so instead of hiding it.
+            self.record_button.setEnabled(False)
+            self.record_button.setToolTip("录制需要项目工作台")
+            settings.addWidget(self.record_button, alignment=Qt.AlignmentFlag.AlignBottom)
         connection_layout.addLayout(settings)
         if self._managed:
             controls = QHBoxLayout()
@@ -494,6 +510,8 @@ class MainWindow(QMainWindow):
                                      (self.disconnect_all_button, self._disconnect_all)):
                 button.clicked.connect(callback)
                 controls.addWidget(button)
+            controls.addWidget(self.record_button)
+            controls.addWidget(self.record_status)
             self.batch_status = QLabel()
             self.batch_status.setTextFormat(Qt.TextFormat.PlainText)
             controls.addWidget(self.batch_status, 1)
@@ -1066,6 +1084,74 @@ class MainWindow(QMainWindow):
         """Wait until queued journal writes reach disk."""
         return self._journal_writer.flush(timeout) if self._journal_writer is not None else True
 
+    # -- recording -------------------------------------------------------
+
+    def _toggle_recording(self):
+        if self._recorder is not None:
+            self.stop_recording()
+            return
+        folder = str(self._history.directory) if self._history is not None else ""
+        name = f"录制-{datetime.now():%Y%m%d-%H%M%S}.aprec"
+        suggested = f"{folder}/{name}" if folder else name
+        path, _ = QFileDialog.getSaveFileName(self, "保存录制文件", suggested, "AllProtocol 录制 (*.aprec)")
+        if path:
+            self.start_recording(path)
+
+    def start_recording(self, path) -> bool:
+        """Record every project device into one portable file."""
+        if self._recorder is not None or not self._managed:
+            return False
+        try:
+            recorder = Recorder(path)
+        except (OSError, ValueError) as error:
+            self.feedback.setText(f"无法开始录制 · {error}")
+            return False
+        recorder.on_failure(self.recording_failed.emit)
+        self._recorder = recorder
+        self._recording_signature = None
+        self._sync_recording()
+        self._update_recording_ui()
+        self.statusBar().showMessage(f"正在录制：{recorder.path}", 6000)
+        return True
+
+    def stop_recording(self, reason: str = "用户停止") -> bool:
+        recorder = self._recorder
+        if recorder is None:
+            return False
+        self._recorder = None
+        self._recording_signature = None
+        recorder.stop(reason)
+        recorder.close()
+        self._update_recording_ui()
+        self.statusBar().showMessage(
+            f"录制已保存：{recorder.path}（{recorder.written} 条样本）", 10000)
+        return True
+
+    def _sync_recording(self):
+        """Hand the recorder every device, and a new revision when the setup changes."""
+        if self._recorder is None or self._history is None:
+            return
+        project = self._history.workspace.project
+        signature = (project.devices, project.point_tables)
+        if self._recording_signature == signature:
+            return
+        self._recording_signature = signature
+        for device in project.devices:
+            self._recorder.watch(
+                device.id, device.name, device.profile.protocol, device.profile.endpoint,
+                tuple(table for table in project.point_tables if table.device_id == device.id),
+                state=self._runtime.state(device.id),
+            )
+
+    def _update_recording_ui(self):
+        active = self._recorder is not None
+        self.record_button.setText("停止录制" if active else "开始录制")
+        self.record_status.setText("● 录制中" if active else "")
+
+    def _recording_failed(self, message: str):
+        self.record_status.setText("● 录制出错")
+        self.statusBar().showMessage(message, 10000)
+
     def _journal_rotated(self, entry):
         # Everything older than this entry has been cleared from disk; drop it
         # from the in-memory list too so the two views agree.
@@ -1119,6 +1205,8 @@ class MainWindow(QMainWindow):
             return
         if isinstance(payload, DeviceRemoved):
             if self._runtime.accept(device_id, event.runtime_id):
+                if self._recorder is not None:
+                    self._recorder.observe(event)
                 self._complete_removal(device_id)
             return
         # The projection records the event for every device; only the device on
@@ -1132,6 +1220,10 @@ class MainWindow(QMainWindow):
         )
         if not outcome.accepted:
             return
+        # Every device's events reach the recorder, bound or not: that is the
+        # single stream the recording file exists to capture.
+        if self._recorder is not None:
+            self._recorder.observe(event)
         if isinstance(payload, JournalEntry):
             self._append_journal(payload)
             if outcome.bound and (payload.error or payload.operation == "写入"):
@@ -1339,12 +1431,17 @@ class MainWindow(QMainWindow):
         self.result_context.setText(text)
         if self.point_table_pane is not None:
             self.point_table_pane.refresh(state, self._closing)
+        self._sync_recording()
         if self._managed:
             self._refresh_device_labels()
             self.workspace_changed.emit()
 
     def _io_stopped(self):
         self._stopped = True
+        if self._recorder is not None:
+            # The loop is gone without an orderly shutdown: close the file with
+            # a reason rather than leaving it looking like a crash.
+            self.stop_recording("程序退出")
         if self._journal_writer is not None:
             # No further entries can arrive: the I/O loop is gone. Drain the
             # queue before the window disappears so nothing is lost silently.
@@ -1376,6 +1473,9 @@ class MainWindow(QMainWindow):
         if self._closing:
             return
         self._closing = True
+        # Stamp the recording before the bridge stops delivering: an unfinished
+        # file reads as a crash, and a normal exit is not one.
+        self.stop_recording("程序退出")
         self._refresh()
         self._bridge.shutdown()
 
