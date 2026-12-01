@@ -197,6 +197,18 @@ Windows 桌面工业协议联调台，**双端同体**：
 
 完成后 `main_window.py` 应从 1 381 行降到 800 行左右，且只做"订阅快照 + 渲染"。
 
+> **执行结果（2026-12-01，已落地）**：五项全部完成，测试 601 → 627 通过、3 跳过。
+>
+> - `application/projection.py`（296 行）接管了 9 个 `device_id` 字典，不只是 8 个；`_handle_device_event` 收敛成"先 apply 到投影，再按 `outcome.bound` 决定是否驱动控件"，双路径消失。11 个投影契约测试。
+> - `OperationResult` 保留原 `successful` 位，另开 `answered / accepted / verified` 三层。**上面那条验收写错了**：本仓库目前没有"业务断言"这一层，所以没有凭空造，只把已有的写入应答与回读一致救回来。
+> - `submit()` 返回 Future 或 None，新增 submitted/dropped 计数。
+> - `ui/journal_writer.py` 用有界队列 + worker 线程替代 GUI 线程同步写库；清空日志前先 flush，避免排队中的追加把刚删的记录写回去。
+> - 关闭收敛为 `MainWindow._begin_shutdown()` 单一幂等入口，`_io_stopped` 关闭 writer 并统计 `shutdown_losses`。
+> - **行数预期不成立**：`main_window.py` 1 381 → 1 402。字典搬走了，但换成了访问器与关闭逻辑。真正的收益是所有权与单一路径，不是行数——把行数当验收指标会误导后续排期。
+> - 顺带修掉一个既有缺陷：并发首建 SQLite 文件时 Windows 上会有一个连接拿到只读句柄，并发首写静默丢记录（详见 `9b38947`）。另修掉一个既有 flake（关闭测试只等单侧 bridge）。
+> - 两处刻意保留的不对称（代码里已标 `TODO(kernel)`）：绑定设备的 `SampleStore` 代次仍由 `PointTablePane` 推进（它消费 dirty 集合）；`_last_read` 仍是窗口工作副本。
+
+
 **阶段 B · 证据链（产品分水岭，4–6 周）**
 
 独立录制文件（`.aprecord`，SQLite）→ 实时趋势 → 离线查询 → CSV 导出 → 报告接入区间与水位。
