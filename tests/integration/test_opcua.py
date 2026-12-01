@@ -483,15 +483,37 @@ def test_subscription_notifications_stop_reconnect_and_overflow(bench):
     asyncio.run(run())
 
 
-def test_simulator_independent_client_scenarios_and_subscriptions(tmp_path):
+@pytest.fixture(params=("127.0.0.1", None, "::1"), ids=("loopback", "lan", "ipv6"))
+def simulator_bind_address(request):
+    if request.param is None:
+        try:
+            addresses = [item[4][0] for item in socket.getaddrinfo(
+                socket.gethostname(), 0, socket.AF_INET, socket.SOCK_STREAM)]
+        except socket.gaierror:
+            addresses = []
+        addresses = [host for host in addresses if not ipaddress.ip_address(host).is_loopback]
+    else:
+        addresses = [request.param]
+
+    for host in addresses:
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.bind((host, 0))
+                return host, sock.getsockname()[1]
+        except OSError:
+            if host == "127.0.0.1":
+                raise
+    pytest.skip("当前主机没有可绑定的测试网卡地址")
+
+
+def test_simulator_independent_client_scenarios_and_subscriptions(tmp_path, simulator_bind_address):
     async def run():
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
+        host, port = simulator_bind_address
         target = UaTarget(SIMULATOR_NAMESPACE, "s", "Counter", UaType.Int32)
         point = UaServerPoint(target, 2, "Counter", True,
                               SimulationRule(RuleKind.INCREMENT, period_ms=200, low=2, high=10, step=1))
-        plan = UaServerPlan(port=port, points=(point,), security="None/None")
+        plan = UaServerPlan(host=host, port=port, points=(point,), security="None/None")
         registration = ServerRegistration("opcua", "UA", UaServerAdapter, frozenset({ServerCapability.READ_CURRENT, ServerCapability.WRITE_CURRENT}),
                                            lambda plan: plan.simulation_points(configured_only=True),
                                            reset_points=lambda plan: plan.simulation_points())
@@ -504,7 +526,11 @@ def test_simulator_independent_client_scenarios_and_subscriptions(tmp_path):
         client = OpcUaClient(OpcUaConfig(plan.endpoint, "None/None", timeout_ms=5000),
                              ClientEvents(lambda *_: None, lambda: None))
         try:
+            discovered = await discover_endpoints(plan.endpoint)
+            assert [(item.url, item.mode, item.anonymous) for item in discovered] == [(plan.endpoint, "None_", True)]
             await asyncio.to_thread(independent.connect)
+            endpoints = await asyncio.to_thread(independent.uaclient.get_endpoints, server_ua.GetEndpointsParameters())
+            assert [item.EndpointUrl for item in endpoints] == [plan.endpoint]
             index = await asyncio.to_thread(independent.get_namespace_index, SIMULATOR_NAMESPACE)
             node = independent.get_node(server_ua.NodeId("Counter", index))
             assert await asyncio.to_thread(node.get_value) == 2
@@ -553,10 +579,14 @@ def test_simulator_independent_client_scenarios_and_subscriptions(tmp_path):
     asyncio.run(run())
 
 
-def test_simulator_requires_explicit_mode_loopback_and_unique_addresses():
+def test_simulator_requires_explicit_mode_and_concrete_ip_and_unique_nodes():
     target = UaTarget(SIMULATOR_NAMESPACE, "s", "Counter", UaType.Int32)
     point = UaServerPoint(target)
-    for plan in (UaServerPlan(points=(point,)), UaServerPlan(host="0.0.0.0", points=(point,), security="None/None"),
-                 UaServerPlan(points=(point, replace(point, target=replace(target, data_type=UaType.Double))), security="None/None")):
+    for plan in (
+        UaServerPlan(host="192.0.2.10", points=(point,)),
+        *(UaServerPlan(host=host, points=(point,), security="None/None")
+          for host in ("0.0.0.0", "::", "239.1.2.3", "localhost")),
+        UaServerPlan(points=(point, replace(point, target=replace(target, data_type=UaType.Double))), security="None/None"),
+    ):
         with pytest.raises(ValueError):
             plan.validate(starting=True)

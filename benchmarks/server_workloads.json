@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {"name": "B4-1", "instances": 1},
+    {"name": "B4-4", "instances": 4},
+    {"name": "B4-16", "instances": 16},
+    {"name": "B6-blocked-writer", "instances": 1, "fault": "blocked", "pending_limit": 64, "request_delay_ms": 0},
+    {"name": "B6-locked-database", "instances": 1, "fault": "locked", "pending_limit": 64, "request_delay_ms": 0},
+    {"name": "B6-disk-failure", "instances": 1, "fault": "disk", "pending_limit": 64, "request_delay_ms": 0}
+  ]
+}

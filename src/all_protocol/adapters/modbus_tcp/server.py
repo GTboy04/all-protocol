@@ -7,6 +7,7 @@ from time import monotonic
 
 from pymodbus.constants import ExcCodes
 from pymodbus.exceptions import ModbusIOException
+from pymodbus.framer import FramerType
 from pymodbus.pdu import ExceptionResponse
 from pymodbus.server import ModbusTcpServer
 from pymodbus.server.base import ModbusBaseServer
@@ -119,6 +120,8 @@ class RuntimeValues:
 
 
 class _Connection(ServerRequestHandler):
+    incomplete_frame = "残缺的 Modbus TCP 报文"
+
     def __init__(self, server):
         super().__init__(server, None, None, None)
         self.rejecting = False
@@ -167,7 +170,7 @@ class _Connection(ServerRequestHandler):
     def connection_lost(self, exc):
         if self.transport is not None and self.recv_buffer:
             self.server.record(ServerRequest(datetime.now(), self._peer(), None, None, None, None,
-                                             "残缺的 Modbus TCP 报文", self.recv_buffer, error=ErrorKind.RESPONSE))
+                                             self.incomplete_frame, self.recv_buffer, error=ErrorKind.RESPONSE))
         for task in self.requests:
             task.cancel()
         super().connection_lost(exc)
@@ -227,8 +230,10 @@ class _Connection(ServerRequestHandler):
 
 
 class TcpServer(ModbusTcpServer):
+    framer_type = FramerType.SOCKET
+
     def __init__(self, plan: ServerPlan, changed, record, fault=None, committed=None):
-        super().__init__([], address=(plan.host, plan.port))
+        super().__init__([], address=(plan.host, plan.port), framer=self.framer_type)
         # Use PyModbus PDU datastore operations with exact Unit IDs and sparse bit addresses.
         self.context = RuntimeValues(plan, changed, committed)
         self.record = record

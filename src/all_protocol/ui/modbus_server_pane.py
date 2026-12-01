@@ -165,7 +165,7 @@ class ModbusServerPane(ServerPane):
         self._show_stations(0)
 
     def _plan(self):
-        return ServerPlan(self.host.text().strip(), self.port.value(), self._stations)
+        return self.default_plan_type(self.host.text().strip(), self.port.value(), self._stations)
 
     def scene_groups(self):
         return tuple((station.unit_id, f"Unit {station.unit_id} · {station.name}") for station in self._stations)

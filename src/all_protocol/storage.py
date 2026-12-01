@@ -637,6 +637,44 @@ class RtuServerStorage(ServerStorage):
         _save_database_plan(self, plan, encode_rtu_plan)
 
 
+def encode_rtu_tcp_plan(plan):
+    return dict(encode_modbus_plan(plan), protocol="modbus-rtu-tcp")
+
+
+def decode_rtu_tcp_plan(data):
+    from .adapters.modbus_rtu.server_model import RtuTcpServerPlan
+
+    if not isinstance(data, dict) or data.get("protocol") != "modbus-rtu-tcp":
+        raise ValueError("RTU over TCP 服务端方案无效")
+    tcp_plan = decode_modbus_plan(dict(data, protocol="modbus-tcp"))
+    plan = RtuTcpServerPlan(tcp_plan.host, tcp_plan.port, tcp_plan.stations)
+    plan.validate()
+    return plan
+
+
+class RtuTcpServerStorage(ServerStorage):
+    _journal_protocol = "modbus-rtu-tcp"
+
+    def __init__(self, directory):
+        super().__init__(directory)
+        self.plan_path = directory / "modbus-rtu-tcp-server.json"
+        self.journal_path = directory / "modbus-rtu-tcp-server-requests.jsonl"
+
+    def load_plan(self):
+        from .adapters.modbus_rtu.server_model import RtuTcpServerPlan
+
+        with connect(self.database_path) as connection:
+            record = read_plan(connection, self._journal_protocol)
+        if record is not None:
+            return decode_rtu_tcp_plan(record)
+        if not self.plan_path.exists():
+            return RtuTcpServerPlan()
+        return _load_database_plan(self, decode_rtu_tcp_plan, encode_rtu_tcp_plan, RtuTcpServerPlan)
+
+    def save_plan(self, plan):
+        _save_database_plan(self, plan, encode_rtu_tcp_plan)
+
+
 def encode_ua_plan(plan):
     return {"schema_version": 2 if any(p.bit_definitions for p in plan.points) else 1, "protocol": "opcua", "host": plan.host, "port": plan.port,
             "security": plan.security, "namespace_uri": plan.namespace_uri,

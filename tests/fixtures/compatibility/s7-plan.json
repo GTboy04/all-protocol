@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "protocol": "s7",
+  "host": "127.0.0.1",
+  "port": 1102,
+  "points": [
+    {
+      "target": {
+        "area": 132,
+        "db": 3,
+        "offset": 4,
+        "data_type": "Real",
+        "count": 1,
+        "bit": 0
+      },
+      "initial": 23.5,
+      "name": "温度"
+    }
+  ]
+}

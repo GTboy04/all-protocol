@@ -1,9 +1,9 @@
 from dataclasses import asdict
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QWidget
 from serial.tools.list_ports import comports
-from ..adapters.modbus_rtu.model import ModbusRtuConfig, ModbusRtuTarget
+from ..adapters.modbus_rtu.model import ModbusRtuConfig, ModbusRtuTarget, ModbusRtuTcpTarget, RTU_TCP_DEFAULT_PORT
 from ..point_tables import decode_target, target_record
-from .modbus_tcp_form import ModbusTcpForm, _QueryForm
+from .modbus_tcp_form import ModbusTcpForm, _ConnectionForm, _QueryForm
 from .widgets import add_field, spinbox
 
 
@@ -42,13 +42,20 @@ class SerialConnectionForm(QWidget):
 
 
 class RtuQueryForm(_QueryForm):
+    target_type = ModbusRtuTarget
+
     def __init__(self):
         super().__init__()
         self.unit.setMaximum(247)
         self.unit.setToolTip("RTU 单播站号 1–247；超时或无效应答后暂停该站号，检查链路后重新连接。")
 
-    def target(self):
-        return ModbusRtuTarget(**asdict(super().target()))
+
+class RtuTcpQueryForm(RtuQueryForm):
+    target_type = ModbusRtuTcpTarget
+
+    def __init__(self):
+        super().__init__()
+        self.unit.setToolTip("RTU 单播站号 1–247。请求超时或收到无效应答后，需重新建立 TCP 连接。")
 
 
 class ModbusRtuForm(ModbusTcpForm):
@@ -79,3 +86,9 @@ class ModbusRtuForm(ModbusTcpForm):
         self.query.order.setCurrentIndex(self.query.order.findData(target.order.value))
         self.query.offset.setValue(target.offset)
         self.query.count.setValue(target.count)
+
+
+class ModbusRtuTcpForm(ModbusTcpForm):
+    def __init__(self):
+        self.connection = _ConnectionForm(RTU_TCP_DEFAULT_PORT)
+        self.query = RtuTcpQueryForm()

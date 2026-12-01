@@ -1,0 +1,31 @@
+{
+  "format": "all-protocol-point-table",
+  "schema_version": 2,
+  "protocol": "modbus-rtu",
+  "table": {
+    "id": "table-modbus-rtu",
+    "device_id": "device-modbus-rtu",
+    "name": "运行参数",
+    "points": [
+      {
+        "id": "point-modbus-rtu",
+        "name": "状态值",
+        "target": {
+          "unit_id": 4,
+          "area": "HR",
+          "offset": 2,
+          "count": 1,
+          "data_type": "Float32",
+          "order": "swap_words"
+        },
+        "unit": "℃",
+        "scale": 0.1,
+        "offset": -2,
+        "description": "说明含逗号,引号\"及\n换行",
+        "precision": 2
+      }
+    ],
+    "interval_ms": 750,
+    "stale_after_ms": 4500
+  }
+}

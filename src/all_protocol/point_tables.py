@@ -9,7 +9,7 @@ import json
 import math
 from uuid import uuid4
 
-from .adapters.modbus_rtu.model import ModbusRtuTarget
+from .adapters.modbus_rtu.model import ModbusRtuTarget, ModbusRtuTcpTarget
 from .adapters.modbus_tcp.model import Area, ModbusTarget
 from .adapters.modbus_tcp.values import DataType, RegisterOrder
 from .adapters.s7.model import Area as S7Area, DataType as S7DataType, S7Target
@@ -21,6 +21,11 @@ from .bit_definitions import (BitDefinition, bit_definition_records, decode_bit_
 
 
 type PointTarget = ModbusTarget | S7Target | UaTarget
+MODBUS_TARGET_TYPES = {
+    "modbus-tcp": ModbusTarget,
+    "modbus-rtu": ModbusRtuTarget,
+    "modbus-rtu-tcp": ModbusRtuTcpTarget,
+}
 CSV_COLUMNS = ("id", "name", "area", "address_offset", "data_type", "unit", "scale", "offset",
                "precision", "description", "unit_id", "db", "bit", "order", "bit_definitions")
 IMPORT_LIMIT_BYTES = 10 * 1024 * 1024
@@ -40,6 +45,8 @@ def _text(value, label, *, required=False):
 def target_protocol(target: PointTarget) -> str:
     if isinstance(target, UaTarget):
         return "opcua"
+    if isinstance(target, ModbusRtuTcpTarget):
+        return "modbus-rtu-tcp"
     if isinstance(target, ModbusRtuTarget):
         return "modbus-rtu"
     if isinstance(target, ModbusTarget):
@@ -75,13 +82,13 @@ def decode_target(protocol: str, data, *, single=True) -> PointTarget:
             return target
         except (ClientError, KeyError, TypeError) as error:
             raise ValueError(f"无效 OPC UA 目标：{error}") from error
-    integers = ("unit_id", "offset", "count") if protocol in ("modbus-tcp", "modbus-rtu") else ("db", "offset", "count", "bit")
+    target_type = MODBUS_TARGET_TYPES.get(protocol)
+    integers = ("unit_id", "offset", "count") if target_type else ("db", "offset", "count", "bit")
     if any(type(data.get(key)) is not int for key in integers):
         raise ValueError("目标地址、数量和位索引必须是整数")
     try:
-        if protocol in ("modbus-tcp", "modbus-rtu"):
+        if target_type:
             kind = data["data_type"]
-            target_type = ModbusRtuTarget if protocol == "modbus-rtu" else ModbusTarget
             target = target_type(data["unit_id"], Area(data["area"]), data["offset"], data["count"],
                                   DataType(kind) if kind is not None or single else None, RegisterOrder(data["order"]))
         elif protocol == "s7":
@@ -309,7 +316,7 @@ def import_points_csv(contents: str, protocol: str, *, fresh_ids=False) -> tuple
                 target["count"] = 1
                 if opcua:
                     pass
-                elif protocol in ("modbus-tcp", "modbus-rtu"):
+                elif protocol in MODBUS_TARGET_TYPES:
                     target.update(unit_id=int(row.get("unit_id") or "1"), order=row.get("order") or "big")
                 else:
                     target.update(db=int(row.get("db") or ("1" if row["area"] == "DB" else "0")),

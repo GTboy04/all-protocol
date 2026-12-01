@@ -44,17 +44,20 @@ class UaServerPlan:
         return f"opc.tcp://{host}:{self.port}/allprotocol/"
 
     def validate(self, *, starting=False):
+        if not isinstance(self.host, str):
+            raise ValueError("请输入本机网卡的监听 IP 地址")
         try:
-            if not ip_address(self.host).is_loopback:
-                raise ValueError()
-        except (ValueError, TypeError):
-            raise ValueError("首版 OPC UA 模拟端仅允许本机回环地址") from None
+            address = ip_address(self.host)
+        except ValueError:
+            raise ValueError("请输入本机网卡的监听 IP 地址") from None
+        if address.is_unspecified or address.is_multicast:
+            raise ValueError("请选择本机网卡的具体 IP 地址")
         if type(self.port) is not int or not 1 <= self.port <= 65535:
             raise ValueError("端口须为 1–65535")
         if self.security not in ("Disabled", "None/None"):
             raise ValueError("模拟端安全配置无效")
         if starting and self.security != "None/None":
-            raise ValueError("请显式选择「仅本机无加密匿名模拟」后启动")
+            raise ValueError("请先选择「无加密 · 匿名模拟」后启动")
         if (not isinstance(self.namespace_uri, str) or not self.namespace_uri.strip()
                 or len(self.namespace_uri) > 4096 or self.namespace_uri == "http://opcfoundation.org/UA/"):
             raise ValueError("模拟命名空间 URI 无效")

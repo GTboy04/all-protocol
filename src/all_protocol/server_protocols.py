@@ -1,6 +1,7 @@
 from .adapters.modbus_rtu.server_adapter import RtuServerAdapter
-from .storage import RtuServerStorage
-from .ui.modbus_rtu_server_pane import ModbusRtuServerPane
+from .adapters.modbus_rtu.tcp_server import RtuTcpServerAdapter
+from .storage import RtuServerStorage, RtuTcpServerStorage
+from .ui.modbus_rtu_server_pane import ModbusRtuServerPane, ModbusRtuTcpServerPane
 from .adapters.opcua.server_adapter import UaServerAdapter
 from .storage import UaServerStorage
 from .ui.opcua_server_pane import UaServerPane
@@ -35,9 +36,15 @@ SERVER_PROTOCOLS = (
         ModbusRtuServerPane, RtuServerStorage, project_field="rtu",
     ),
     DesktopServerProtocol(
-        ServerRegistration("opcua", "OPC UA（本机模拟）", UaServerAdapter, _RUNTIME_VALUES,
+        ServerRegistration("opcua", "OPC UA（模拟）", UaServerAdapter, _RUNTIME_VALUES,
                            lambda plan: plan.simulation_points(configured_only=True),
                            reset_points=lambda plan: plan.simulation_points()),
         UaServerPane, UaServerStorage, project_field="ua",
+    ),
+    DesktopServerProtocol(
+        ServerRegistration("modbus-rtu-tcp", "Modbus RTU over TCP", RtuTcpServerAdapter, _RUNTIME_VALUES,
+                           lambda plan: plan.simulation_points(configured_only=True),
+                           reset_points=lambda plan: plan.simulation_points()),
+        ModbusRtuTcpServerPane, RtuTcpServerStorage,
     ),
 )

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {"name": "B1-100", "devices": 1, "points": 100, "interval_ms": 1000},
+    {"name": "B1-1000", "devices": 1, "points": 1000, "interval_ms": 1000},
+    {"name": "B1-5000", "devices": 1, "points": 5000, "interval_ms": 1000},
+    {"name": "B2-4", "devices": 4, "points": 100, "interval_ms": 1000},
+    {"name": "B2-16", "devices": 16, "points": 100, "interval_ms": 1000},
+    {"name": "B3-slow-manual", "devices": 4, "points": 100, "interval_ms": 1000, "slow_ms": 1200, "manual_interval_ms": 300},
+    {"name": "B3-timeout-manual", "devices": 4, "points": 100, "interval_ms": 1000, "slow_ms": 1200, "timeout_ms": 200, "manual_interval_ms": 300}
+  ]
+}

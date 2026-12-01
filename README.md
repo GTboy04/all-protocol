@@ -40,7 +40,8 @@ Windows 可执行文件构建方式见[打包指南](docs/user-guide.md#打包-w
 | Modbus TCP | Unit ID 多从站；HR、IR、Coil、DI；16 / 32 / 64 位寄存器类型、字节序和字序；点位读写与场景联动 | 本机真实 TCP 读写、多站隔离与桌面交互自动化 |
 | Siemens S7 | 经典 S7comm / ISO-on-TCP；DB、M、I、Q 区；Bool、Byte、Int、Word、DInt、DWord、Real；I 区对网络客户端只读 | 本机协议互通和独立客户端测试 |
 | Modbus RTU（预览） | Windows COM 串口；站号 1–247；默认 9600 / 8E1；多站模拟、CRC 诊断、写入回读 | 软件和串口链路模拟测试；实机串口验收待完成 |
-| OPC UA（预览） | 端点发现、节点浏览、标量读写、订阅；Basic256Sha256 / SignAndEncrypt 与证书信任；本机模拟 | 软件及独立客户端互通；独立厂商设备验收待完成 |
+| Modbus RTU over TCP | 客户端与模拟服务端；默认端口 `1503`；TCP 连接内直接收发带 CRC 的 RTU 帧；站号 1–247；支持点表和写入回读 | 本机双端 TCP 回环测试 |
+| OPC UA（预览） | 端点发现、节点浏览、标量读写、订阅；客户端支持 Basic256Sha256 / SignAndEncrypt 与证书信任；支持局域网匿名模拟 | 软件及独立客户端互通；独立厂商设备验收待完成 |
 
 自动重连可按设备配置，默认关闭；可选择恢复读取轮询和订阅。写入结果未知或尚未执行的手动请求不会自动重放。现场互通与连续 24 小时稳定性仍需按实际环境验收。
 
@@ -135,7 +136,7 @@ Python SDK 使用 `Scene`、`Step`、`build(scene)` 定义序列，支持点位�
 4. 服务端选中该点，点击「重置所选点位」，使用同一客户端连接再次读取，结果恢复为 42。需要恢复整个服务时，点击顶部的「重置点位」。
 5. 需要自动变化时，停止服务后配置基础场景或联动规则，保存后重新启动服务与场景。
 
-S7 本机模拟默认使用 `127.0.0.1:1102`、Rack 0 / Slot 1。OPC UA 模拟仅支持回环地址，需要显式选择无加密匿名模拟模式。RTU 客户端和模拟端需要相互连通的两个可用串口，不能占用同一 COM 端口。
+S7 本机模拟默认使用 `127.0.0.1:1102`、Rack 0 / Slot 1。OPC UA 模拟默认监听 `127.0.0.1:4840`，局域网联调时可填写本机网卡 IP 并选择「无加密 · 匿名模拟」。RTU 客户端和模拟端需要相互连通的两个可用串口，不能占用同一 COM 端口。
 
 ## 开发与验证
 
@@ -152,12 +153,15 @@ uv run --locked pytest tests/unit tests/integration -q
 
 ## 文档与贡献
 
+完整入口见[文档目录](docs/README.md)；早期设计与 HTML 原型见[历史归档](docs/archive/README.md)。
+
 - [使用指南](docs/user-guide.md)：客户端、服务端、项目、打包与操作说明。
 - [场景扩展指南](docs/modbus-scenario-extensions.md)：表单、Python SDK、运行行为及文件兼容性。
 - [场景扩展交付记录](docs/requirements/R21-scenario-extensions.md)：实现范围、验证和边界。
 - [多设备模拟](docs/multi-device-simulation.md)、[SQLite 存储](docs/sqlite-storage.md)。
 - [Modbus RTU](docs/r11-modbus-rtu.md)、[OPC UA](docs/r12-opc-ua.md)、[运行恢复](docs/r13-runtime-reliability.md)。
 - [开发路线与需求记录](docs/requirements/README.md)。
+- [架构评审与整改决策](docs/architecture-review.md)、[后续架构设计](docs/architecture-design.md)、[开发与验收计划](docs/development-roadmap.md)。
 
 欢迎通过 [Issues](https://github.com/GTboy04/all-protocol/issues) 报告问题，或提交 Pull Request。问题报告请包含协议、复现步骤及脱敏报文。本项目采用 [MIT 许可证](LICENSE)。
 

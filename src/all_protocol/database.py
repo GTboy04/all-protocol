@@ -7,6 +7,7 @@ import sqlite3
 
 
 DATABASE_NAME = "allprotocol.sqlite3"
+_MODBUS_PLANS = {"modbus-tcp", "modbus-rtu", "modbus-rtu-tcp"}
 SCHEMA_VERSION = 1
 APPLICATION_ID = 0x41505254
 SQLITE_HEADER = b"SQLite format 3\x00"
@@ -120,9 +121,9 @@ def write_plan(connection, record):
     connection.execute("DELETE FROM server_plans WHERE protocol=?", (protocol,))
     connection.execute("INSERT INTO server_plans VALUES (?, ?, ?, ?)",
                        (protocol, record["schema_version"], record.get("host", ""), record.get("port", 0)))
-    groups = record["stations"] if protocol in ("modbus-tcp", "modbus-rtu") else [{"points": record["points"]}]
+    groups = record["stations"] if protocol in _MODBUS_PLANS else [{"points": record["points"]}]
     for station, group in enumerate(groups):
-        if protocol in ("modbus-tcp", "modbus-rtu"):
+        if protocol in _MODBUS_PLANS:
             connection.execute("INSERT INTO server_stations VALUES (?, ?, ?, ?)",
                                (protocol, station, group["unit_id"], group["name"]))
         for position, point in enumerate(group["points"]):
@@ -149,7 +150,7 @@ def read_plan(connection, protocol):
         if rule is not None:
             point["simulation"] = json.loads(rule)
         groups.setdefault(station, []).append(point)
-    if protocol in ("modbus-tcp", "modbus-rtu"):
+    if protocol in _MODBUS_PLANS:
         record["stations"] = [dict(unit_id=unit, name=name, points=groups.get(position, []))
                               for position, unit, name in connection.execute(
                                   "SELECT position, unit_id, name FROM server_stations WHERE protocol=? ORDER BY position",

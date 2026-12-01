@@ -55,7 +55,7 @@ class ModbusTcpForm:
         area = Area(fields["area"])
         data_type = DataType(fields.get("data_type", data_types(area)[0]))
         order = RegisterOrder(fields.get("order", RegisterOrder.BIG))
-        target = ModbusTarget(unit, area, offset, count, data_type, order)
+        target = self.query.target_type(unit, area, offset, count, data_type, order)
         config.validate()
         target.validate()
         self.connection.host.setText(config.host)
@@ -84,12 +84,12 @@ class ModbusTcpForm:
 
 
 class _ConnectionForm(QWidget):
-    def __init__(self):
+    def __init__(self, port=502):
         super().__init__()
         self.host = QLineEdit()
         self.host.setMinimumWidth(160)
         self.host.setPlaceholderText("例如 127.0.0.1")
-        self.port = spinbox(1, 65535, 502)
+        self.port = spinbox(1, 65535, port)
         self.timeout = spinbox(100, 30000, 3000)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -101,6 +101,7 @@ class _ConnectionForm(QWidget):
 
 class _QueryForm(QWidget):
     changed = Signal()
+    target_type = ModbusTarget
 
     def __init__(self):
         super().__init__()
@@ -144,8 +145,8 @@ class _QueryForm(QWidget):
         area = Area(self.area.currentData())
         data_type = DataType(self.data_type.currentData())
         order = RegisterOrder(self.order.currentData()) if data_type != DataType.BOOL else RegisterOrder.BIG
-        return ModbusTarget(self.unit.value(), area, self.offset.value(), self.count.value(),
-                            None if data_type == data_types(area)[0] else data_type, order)
+        return self.target_type(self.unit.value(), area, self.offset.value(), self.count.value(),
+                                None if data_type == data_types(area)[0] else data_type, order)
 
     def _area_changed(self):
         supported = data_types(Area(self.area.currentData()))

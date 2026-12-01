@@ -1,5 +1,7 @@
 # 开发交接摘要
 
+当前架构规划入口更新于 2026-11-20，评审基线 `9b42f8c`：[架构评审](architecture-review.md)、[详细设计](architecture-design.md)、[开发与验收计划](development-roadmap.md)。本组文档已完成，运行代码整改待实施。当前 R21、单点重置、项目 v10 与 Windows 构建状态以 README 和 [R21 交付记录](requirements/R21-scenario-extensions.md) 为准；下文为保留的历史交接记录，不代表当前分支或最新格式状态。
+
 2026-11-15。完整路线见 [需求索引](requirements/README.md)，此处只保留续做所需状态。
 
 - 技术：Python 3.12 / PySide6 / asyncio，Modbus TCP 与 S7 双端；R11 增加 Modbus RTU 预览版及 pyserial 3.5。

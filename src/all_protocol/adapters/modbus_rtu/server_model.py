@@ -1,6 +1,7 @@
 from dataclasses import dataclass, replace
+from ipaddress import ip_address
 from ..modbus_tcp.server_model import ServerPlan, Station
-from .model import ModbusRtuConfig
+from .model import ModbusRtuConfig, RTU_TCP_DEFAULT_PORT
 from ...application.contracts import ClientError
 
 
@@ -40,3 +41,19 @@ class RtuServerPlan:
         result = replace(self, stations=plan.stations)
         result.validate()
         return result
+
+
+@dataclass(frozen=True, slots=True)
+class RtuTcpServerPlan(ServerPlan):
+    port: int = RTU_TCP_DEFAULT_PORT
+
+    def validate(self, *, starting=False):
+        ServerPlan.validate(self, starting=starting)
+        try:
+            ip_address(self.host)
+        except ValueError as error:
+            raise ValueError("请输入有效的监听 IP 地址") from error
+        if any(station.extensions for station in self.stations):
+            raise ValueError("条件联动和 Python 扩展目前仅支持 Modbus TCP")
+        if any(station.unit_id > 247 for station in self.stations):
+            raise ValueError("RTU 站号必须为 1–247")

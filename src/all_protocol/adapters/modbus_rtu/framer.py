@@ -2,7 +2,7 @@ from pymodbus.framer.rtu import FramerRTU
 
 
 class StrictRtuFramer(FramerRTU):
-    """Consume one ADU at a time, retaining a following frame in the same USB read.
+    """Consume one ADU at a time, retaining a following frame in the same buffer.
 
     PyModbus 3.16.2's RTU decode returns the entire buffer length even when only
     the first frame belongs to a foreign station, losing the following response.

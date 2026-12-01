@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"name": "B5-rtu-multistation", "mode": "rtu", "points": 100, "interval_ms": 1000, "stations": 4},
+    {"name": "B5-ua-poll", "mode": "ua-poll", "points": 100, "interval_ms": 1000},
+    {"name": "B5-ua-subscribe", "mode": "ua-subscribe", "points": 100, "interval_ms": 200}
+  ]
+}

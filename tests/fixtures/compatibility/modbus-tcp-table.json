@@ -1,0 +1,39 @@
+{
+  "format": "all-protocol-point-table",
+  "schema_version": 3,
+  "protocol": "modbus-tcp",
+  "table": {
+    "id": "table-modbus-tcp",
+    "device_id": "device-modbus-tcp",
+    "name": "运行参数",
+    "points": [
+      {
+        "id": "point-modbus-tcp",
+        "name": "状态值",
+        "target": {
+          "unit_id": 7,
+          "area": "HR",
+          "offset": 0,
+          "count": 1,
+          "data_type": "UInt16",
+          "order": "big"
+        },
+        "unit": "",
+        "scale": 1,
+        "offset": 0,
+        "description": "说明含逗号,引号\"及\n换行",
+        "precision": 0,
+        "bit_definitions": [
+          {
+            "bit": 0,
+            "name": "启动",
+            "zero": "停止",
+            "one": "运行"
+          }
+        ]
+      }
+    ],
+    "interval_ms": 750,
+    "stale_after_ms": 4500
+  }
+}

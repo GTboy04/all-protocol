@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QComboBox, QLineEdit, QSpinBox
 from all_protocol.adapters.modbus_tcp.server_model import ServerPlan, ServerPoint, Station
 from all_protocol.adapters.modbus_tcp.model import Area as MbArea, ModbusTarget, ModbusTcpConfig
 from all_protocol.adapters.modbus_tcp.client import ModbusTcpClient
-from all_protocol.adapters.modbus_rtu.server_model import RtuServerPlan
+from all_protocol.adapters.modbus_rtu.server_model import RtuServerPlan, RtuTcpServerPlan
 from all_protocol.adapters.s7.server_model import S7ServerPlan, S7ServerPoint
 from all_protocol.adapters.s7.model import S7Config, S7Target, Area, DataType
 from all_protocol.adapters.s7.client import S7Client
@@ -309,6 +309,46 @@ def test_rtu_dialog_prevents_duplicate_bus_and_offers_new_station(desktop):
     window.add_simulator.click()
     assert checks and window.servers.tabs.count() == original_count + 1
     assert window._panes[window._selection()[1]][2]._plan().serial_port == "COM9"
+
+
+def test_add_rtu_over_tcp_from_project_dialog(desktop, tmp_path):
+    app, home, window = desktop
+    port = free_ports(1)[0]
+
+    def configure():
+        dialog = app.activeModalWidget()
+        combo = dialog.findChild(QComboBox)
+        combo.setCurrentIndex(combo.findData("modbus-rtu-tcp"))
+        port_field = dialog.findChild(QSpinBox)
+        assert port_field.isEnabled()
+        assert port_field.value() == 1503
+        host = next(edit for edit in dialog.findChildren(QLineEdit)
+                    if edit.accessibleName() == "模拟设备监听地址或串口")
+        host.setText("127.0.0.1")
+        port_field.setValue(port)
+        dialog.accept()
+
+    QTimer.singleShot(0, configure)
+    window.add_simulator.click()
+    key = window._selection()[1]
+    pane = window._panes[key][2]
+    assert pane.host.text() == "127.0.0.1"
+    assert pane.port.value() == port
+    stations = (Station(1).add_points(MbArea.HR, 0, 1, 42),)
+    plan = RtuTcpServerPlan(port=port, stations=stations)
+    pane._load_points(plan)
+    pane.listen.click()
+    wait_for(lambda: pane.state == ListenerState.LISTENING)
+    with socket.create_connection((plan.host, plan.port), timeout=2) as client, client.makefile("rb") as stream:
+        client.sendall(bytes.fromhex("01 03 00 00 00 01 84 0A"))
+        assert stream.read(7) == bytes.fromhex("01 03 02 00 2A 39 9B")
+    pane.listen.click()
+    wait_for(lambda: pane.state == ListenerState.STOPPED)
+
+    path = tmp_path / "rtu-tcp.allprotocol"
+    ProjectFile().save(home._snapshot(), path)
+    restored = next(item for item in ProjectFile().open(path).simulators if item.id == key)
+    assert (restored.protocol, restored.plan) == ("modbus-rtu-tcp", plan)
 
 
 def test_failed_listener_does_not_stop_other_device(desktop):

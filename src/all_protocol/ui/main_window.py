@@ -1297,6 +1297,8 @@ class MainWindow(QMainWindow):
             details.append(state.recovery_error)
         if self._registration.key == "modbus-rtu" and online:
             details.append("串口已打开；各站号可达性请查看点位采样质量")
+        if self._registration.key == "modbus-rtu-tcp" and online:
+            details.append("TCP 连接已建立。各站号可达性请查看点位采样质量")
         self.connection_status.setToolTip("\n".join(details))
         self.recovery_button.setToolTip("\n".join(details) or "默认关闭；按设备配置重试与读取恢复")
         self.recovery_button.setEnabled(offline and not self._closing)

@@ -15,6 +15,7 @@ from .contracts import (
     VerificationOptions, VerificationResult, VerificationStatus, WritableClient, WriteResult, WriteStatus, SubscriptionHealth,
 )
 from .scheduling import RequestScheduler, Work, table_work
+from .schedule_metrics import ProtocolTiming
 from .recovery import RecoveryPolicy
 
 
@@ -31,7 +32,7 @@ async def wait_for_work(wake, delay):
 class Session:
     """Owns the connection and all its tasks on one asyncio event loop."""
 
-    def __init__(self, emit: Callable, *, clock=monotonic, wait=wait_for_work, queue_capacity=32):
+    def __init__(self, emit: Callable, *, clock=monotonic, wait=wait_for_work, queue_capacity=32, schedule_metrics=None):
         self._emit = emit
         self._state = SessionState()
         self._ids = count(1)
@@ -40,7 +41,7 @@ class Session:
         self._task: asyncio.Task | None = None
         self._verification_task: asyncio.Task | None = None
         self._verification_reading = False
-        self._scheduler = RequestScheduler(clock=clock, capacity=queue_capacity)
+        self._scheduler = RequestScheduler(clock=clock, capacity=queue_capacity, metrics=schedule_metrics)
         self._wait = wait
         self._wake = asyncio.Event()
         self._waiters = {}
@@ -609,6 +610,7 @@ class Session:
         failure = None
         canceled = False
         values = command.values
+        protocol_start = self._scheduler.clock()
         try:
             function = client.function(command)
             if values is None:
@@ -632,6 +634,10 @@ class Session:
             failure = self._failure(error)
         finally:
             self._packets = None
+            if self._scheduler.metrics is not None:
+                self._scheduler.metrics.record(ProtocolTiming(
+                    operation_id, request_id, command.operation, protocol_start, self._scheduler.clock(),
+                    str(failure.kind) if failure else None, canceled))
         write = verification = None
         detail = self._detail(failure) if failure else ""
         if values is not None:

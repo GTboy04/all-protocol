@@ -1,0 +1,3 @@
+﻿id,name,namespace_uri,identifier_type,identifier,data_type,unit,scale,offset,precision,description,bit_definitions
+point-opcua,状态值,urn:example:allprotocol:compat,s,累计计数,UInt64,,1,0,0,"说明含逗号,引号""及
+换行","[{""bit"": 63, ""name"": ""最高位"", ""zero"": ""清除"", ""one"": ""置位""}]"

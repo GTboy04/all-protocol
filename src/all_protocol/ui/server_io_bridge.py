@@ -26,6 +26,27 @@ class _ClearJournal:
     endpoint: str
 
 
+@dataclass(frozen=True, slots=True)
+class JournalSnapshot:
+    """Lifetime request/scenario counts; lifecycle records are excluded.
+
+    received = persisted + failed + dropped + pending + in_flight.
+    Visible-row clipping is independent of persistence and counted separately.
+    ready/ready_high_water include lifecycle events awaiting GUI delivery.
+    """
+
+    received: int
+    persisted: int
+    failed: int
+    dropped: int
+    pending: int
+    in_flight: int
+    pending_high_water: int
+    ready: int
+    ready_high_water: int
+    visible_clipped: int
+
+
 def _trim_requests(queue, limit):
     # Control/lifecycle events must survive a flood of polling requests.
     if len(queue) <= limit:
@@ -55,10 +76,14 @@ class ServerIoBridge(IoBridge):
         self._condition = Condition()
         self._pending = deque()
         self._pending_requests = 0
+        self._received = self._persisted = self._failed = self._dropped = 0
+        self._in_flight = self._pending_high_water = 0
+        self._ready_high_water = self._visible_clipped = 0
         self._ready = deque()
         self._writer_stopping = False
         self._rotated = self._clipped = False
         self._journal_error = ""
+        self._overloaded = False
         self._cleared = False
         self._clear_error = ""
         self._writer = Thread(target=self._write_events, name="server-journal")
@@ -78,16 +103,26 @@ class ServerIoBridge(IoBridge):
             self._pending.append(event)
             if isinstance(event.payload, (RequestMetadata, ScenarioEvent)):
                 self._pending_requests += 1
+                self._received += 1
             if self._pending_requests > self.PENDING_REQUESTS:
                 controls = []
                 while self._pending:
                     oldest = self._pending.popleft()
                     if isinstance(getattr(oldest, "payload", None), (RequestMetadata, ScenarioEvent)):
                         self._pending_requests -= 1
+                        self._dropped += 1
                         break
                     controls.append(oldest)
                 self._pending.extendleft(reversed(controls))
-                self._journal_error = "请求过多，部分请求日志未保存"
+                self._overloaded = True
+            self._pending_high_water = max(self._pending_high_water, self._pending_requests)
+
+    def journal_snapshot(self) -> JournalSnapshot:
+        """Return an immutable, thread-safe snapshot without touching SQLite."""
+        with self._condition:
+            return JournalSnapshot(self._received, self._persisted, self._failed, self._dropped,
+                                   self._pending_requests, self._in_flight, self._pending_high_water,
+                                   len(self._ready), self._ready_high_water, self._visible_clipped)
 
     def _write_events(self):
         while True:
@@ -102,7 +137,8 @@ class ServerIoBridge(IoBridge):
                     while self._pending and len(events) < self.BATCH_SIZE and not isinstance(self._pending[0], _ClearJournal):
                         events.append(self._pending.popleft())
                 events = tuple(events)
-                self._pending_requests -= sum(isinstance(event.payload, (RequestMetadata, ScenarioEvent)) for event in events)
+                self._in_flight = sum(isinstance(event.payload, (RequestMetadata, ScenarioEvent)) for event in events)
+                self._pending_requests -= self._in_flight
             if command is not None:
                 self._clear_storage(command)
                 continue
@@ -124,12 +160,20 @@ class ServerIoBridge(IoBridge):
                 events = tuple(event for i, event in enumerate(events)
                                if i >= cutoff or not isinstance(event.payload, (RequestMetadata, ServerLifecycle, ScenarioEvent)))
             with self._condition:
+                if error:
+                    self._failed += self._in_flight
+                else:
+                    self._persisted += self._in_flight
+                self._in_flight = 0
                 if last_rotation >= 0:
                     self._ready = deque(event for event in self._ready
                                         if not isinstance(event.payload, (RequestMetadata, ServerLifecycle, ScenarioEvent)))
                     self._rotated = True
                 self._ready.extend(events)
+                before_trim = len(self._ready)
                 self._clipped |= _trim_requests(self._ready, VISIBLE_LOG_ROWS)
+                self._visible_clipped += before_trim - len(self._ready)
+                self._ready_high_water = max(self._ready_high_water, len(self._ready))
                 if error:
                     self._journal_error = error
 
@@ -151,6 +195,7 @@ class ServerIoBridge(IoBridge):
             self._ready.clear()
             self._rotated = self._clipped = False
             self._journal_error = ""
+            self._overloaded = False
             self._clear_error = ""
             self._cleared = True
 
@@ -162,11 +207,14 @@ class ServerIoBridge(IoBridge):
     @Slot()
     def _deliver(self):
         with self._condition:
-            batch = ServerEventBatch(tuple(self._ready), self._rotated, self._clipped, self._journal_error,
+            error = " · ".join(filter(None, ("请求过多，部分请求日志未保存" if self._overloaded else "",
+                                             self._journal_error)))
+            batch = ServerEventBatch(tuple(self._ready), self._rotated, self._clipped, error,
                                      self._cleared, self._clear_error)
             self._ready.clear()
             self._rotated = self._clipped = False
             self._journal_error = ""
+            self._overloaded = False
             self._cleared = False
             self._clear_error = ""
         if batch.events or batch.error or batch.cleared or batch.clear_error:
