@@ -47,7 +47,7 @@ def test_protocol_boundary_excludes_event_delivery_and_records_failures(outcome)
                 await session.disconnect()
                 await asyncio.gather(task, return_exceptions=True)
             else:
-                assert await task is (outcome == "success")
+                assert bool(await task) is (outcome == "success")
         finally:
             await session.disconnect()
         protocols = [r for r in metrics.snapshot() if isinstance(r, ProtocolTiming)]

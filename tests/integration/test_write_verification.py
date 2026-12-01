@@ -88,7 +88,12 @@ def test_automatic_verification_is_adjacent_and_uses_encoded_float(index, tmp_pa
             await asyncio.wait_for(ack.wait(), 1)
             queued = asyncio.create_task(client.execute(Command(target)))
             await server.write_current(server_target, .75)
-            assert await task  # Write acknowledgement is independent of the value comparison.
+            mismatched = await task
+            assert mismatched  # Write acknowledgement is independent of the value comparison.
+            # ...but the layers are reported separately instead of collapsing to one bit.
+            assert (mismatched.accepted, mismatched.verified) == (True, False)
+            assert mismatched.write.status == WriteStatus.ACKNOWLEDGED
+            assert mismatched.verification.status == VerificationStatus.MISMATCH
             await queued
             write, read, ordinary = entries[-3:]
             assert ordinary.verification is None
@@ -109,7 +114,10 @@ def test_rejection_unknown_write_and_read_timeout_never_resend(index, tmp_path):
         async with bench(index) as (server, client, target, server_target, entries, ops, _, connection):
             options = VerificationOptions()
             await server.configure_fault(FaultRule(FaultAction.EXCEPTION, FaultOperation.WRITE))
-            assert not await client.execute(Command(target, (3,), options))
+            rejected = await client.execute(Command(target, (3,), options))
+            assert not rejected
+            # A rejection is an answer: the device spoke, and said no.
+            assert (rejected.answered, rejected.accepted, rejected.verified) == (True, False, None)
             assert entries[-1].write.status == WriteStatus.REJECTED
             assert ops() == ["write"] and await server.read_current(server_target) == 0
 

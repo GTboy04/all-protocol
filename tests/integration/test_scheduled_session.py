@@ -155,7 +155,7 @@ def test_queue_full_is_explicit_and_disconnect_logs_unsent_write_without_replayi
         await started.wait()
         write = asyncio.create_task(session.execute(Command(Target("queued"), (42,))))
         await admitted.wait()
-        assert await session.execute(Command(Target("overflow"), (99,))) is False
+        assert not await session.execute(Command(Target("overflow"), (99,)))
         notice = next(event for event in events if isinstance(event, OperationRejected))
         assert notice.operation == "写入" and "未发送" in notice.detail
         await session.disconnect()
