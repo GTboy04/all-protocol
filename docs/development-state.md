@@ -31,3 +31,5 @@
 - 2026-11-15 后续开发 R13 软件与用户追加的 R20，位于 `codex/r13-runtime-reliability`，保留承接的 R11/R12 未提交工作。新增设备级可控重连、读取采集恢复、订阅保活与值时间区分，以及点位多行功能描述、设备内跨点表搜索定位和报告描述。自定义恢复配置使用项目 v6 / SQLite user_version 3，点表沿用已有 `description`。现场硬件、厂商设备与 24 小时稳定性仍待验收，R14–R19 保持规划状态。实现及验证见 [R13 阶段交付记录](r13-runtime-reliability.md)，点位功能见 [R20](requirements/R20-point-definitions.md)。
 
 - R13/R20 软件全量回归 **406 通过、3 跳过**；`git diff --check`、Windows 构建及离屏基础启动检查通过。构建输出 `dist/r13/AllProtocol/AllProtocol.exe`，不覆盖原有 `dist/AllProtocol`。测试固定 QApplication 生命周期并在 GUI 线程清理旧对象，防止全量用例中 Qt 窗口回收导致的原生退出。未提交、合并或推送。
+
+- 2026-12-01 阶段 A 与阶段 B 前三项完成，分支 `codex/performance-baseline`，工作区干净。阶段 A 为纯重构：运行时状态从 `MainWindow` 的 9 个 `device_id` 字典搬到 `application/projection.py`，绑定设备与后台设备不再走两条路径；`OperationResult` 恢复写入应答与回读两层语义；`IoBridge.submit` 返回句柄；客户端日志改为后台批量写入（`ui/journal_writer.py`）；关闭收敛为 `_begin_shutdown` 单一入口。验收记录见[阶段 A 验收](stage-a-acceptance-20261201.md)，其中记录了一处测试全绿时仍存在的缺陷（日志线程可被单条坏记录杀死）。阶段 B 已交付 R14 的数据层：独立录制文件格式（[格式说明](recording-format.md)）、`application/recorder.py` 把全设备事件流写成录制、离线查看与 CSV 导出（`ui/recording_dialog.py`）。实时趋势与 R15 用例执行器尚未开始。
