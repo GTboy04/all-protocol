@@ -197,7 +197,11 @@ class RuntimeProjection:
     # -- runtime token gating --------------------------------------------
 
     def accept(self, device_id: str, runtime_id: str) -> bool:
-        """Reject events from retired runtimes or from a superseded generation."""
+        """Reject events from a retired or superseded runtime.
+
+        Generation ordering is a separate question and is checked in
+        :meth:`apply`, because journal entries deliberately bypass it.
+        """
         if runtime_id and runtime_id in self._retired:
             return False
         expected = self._tokens.get(device_id)
@@ -286,6 +290,9 @@ class RuntimeProjection:
     def _apply_journal(self, slot: _DeviceSlot, event: DeviceEvent, bound: bool) -> ProjectionOutcome:
         payload = event.payload
         assert isinstance(payload, JournalEntry)
+        # A journal entry is always reported as accepted, even from a
+        # superseded generation: the window has always shown every line the
+        # device produced, and only the sticky error text is generation-gated.
         if event.generation < slot.state.generation:
             return ProjectionOutcome(accepted=True, bound=bound)
         error_changed = False
