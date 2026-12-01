@@ -97,11 +97,19 @@ class JournalWriter(QObject):
 
     def _run(self):
         while (batch := self._take()) is not None:
-            for entry in batch:
-                self._write(entry)
-            with self._condition:
-                self._busy = False
-                self._condition.notify_all()
+            try:
+                for entry in batch:
+                    self._write(entry)
+            except Exception:  # noqa: BLE001 - one bad batch must not end the writer
+                self._failed += 1
+                logging.exception("日志写入线程遇到未预期错误，已跳过该批次")
+                self.failed.emit("无法保存本地请求日志")
+            finally:
+                # ``flush`` waits on ``_busy``; leaving it set on the way out
+                # would turn every later flush into a guaranteed timeout.
+                with self._condition:
+                    self._busy = False
+                    self._condition.notify_all()
 
     def _take(self):
         with self._condition:
@@ -118,9 +126,13 @@ class JournalWriter(QObject):
     def _write(self, entry):
         try:
             rotated = self._history.append_entry(entry)
-        except OSError:
+        except Exception:  # noqa: BLE001 - a single bad entry must not stop the rest
+            # Broad on purpose: an unsupported target type or an unexpected
+            # encoding failure used to end this thread, and a dead writer is
+            # invisible - the queue keeps accepting entries and only starts
+            # dropping them thousands later.
             self._failed += 1
-            logging.warning("无法保存本地请求日志", exc_info=True)
+            logging.exception("无法保存本地请求日志")
             self.failed.emit("无法保存本地请求日志")
             return
         self._written += 1

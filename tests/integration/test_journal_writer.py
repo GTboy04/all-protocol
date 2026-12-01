@@ -98,3 +98,34 @@ def test_appends_after_close_are_dropped_not_raised(writer):
     writer.append(entry())
 
     assert writer.dropped == 1
+
+
+def test_one_unexpected_error_does_not_kill_the_writer(tmp_path, qt_application):
+    """An unsupported target type used to end the thread and stall every flush."""
+    history = LocalHistory(tmp_path)
+    original = history.append_entry
+
+    def reject_bad_target(item):
+        if item.request_id == 2:
+            raise ValueError("编码失败：目标类型不支持")
+        return original(item)
+
+    history.append_entry = reject_bad_target
+    created = JournalWriter(history)
+    created.failures = []
+    created.failed.connect(created.failures.append)
+    try:
+        created.append(entry(1))
+        created.append(entry(2))
+        created.append(entry(3))
+        assert created.flush()
+        assert created._thread.is_alive()
+
+        created.append(entry(4))
+        assert created.flush(), "a dead writer would make every flush time out"
+        assert created.failed_writes == 1
+        assert {item.request_id for item in history.recent_entries()} == {1, 3, 4}
+    finally:
+        created.close()
+    qt_application.processEvents()
+    assert created.failures == ["无法保存本地请求日志"]
