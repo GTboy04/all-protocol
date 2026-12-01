@@ -1,12 +1,14 @@
 # AllProtocol 文档入口
 
-更新日期：2026-11-20。
+更新日期：2026-12-01。
 
 当前功能和操作以[项目 README](../README.md)与[使用指南](user-guide.md)为准。后续设计与当前已实现功能分开记录。
 
 ## 后续架构与开发
 
 - [架构评审与整改决策](architecture-review.md)：代码依据、问题优先级和整改验收条件。
+- [架构评估与阶段拆解](architecture-assessment-20261201.md)：接手时的现状判断、问题证据与阶段 A/B/C 顺序。
+- [阶段 A 验收记录](stage-a-acceptance-20261201.md)：分层约束、回归、性能 A/B 与验收中修复的缺陷。
 - [后续架构与详细设计](architecture-design.md)：线程、操作结果、采样、存储、证据和关闭协议。
 - [后续开发与验收计划](development-roadmap.md)：实施依赖、任务、工作量、测试和发布门槛。
 - [性能基线](performance-baseline.md)：S0 调度与日志指标、B1–B6 固定负载与原始测量方法。
