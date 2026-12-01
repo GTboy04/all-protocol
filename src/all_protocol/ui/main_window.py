@@ -27,6 +27,7 @@ from ..application.sampling import SampleStore
 from ..project import validate_profile
 from ..storage import ConnectionProfile, LocalHistory, ProfileFields, VISIBLE_LOG_ROWS
 from .io_bridge import IoBridge
+from .journal_writer import JournalWriter
 from .widgets import add_field
 from .journal_view import JournalView
 from .bit_inspector import BitReading, show_bit_inspector
@@ -203,6 +204,7 @@ class MainWindow(QMainWindow):
         self._diagnostics = None
         self._pending_removals = {}
         self._history = history
+        self._journal_writer: JournalWriter | None = None
         self._project_mode = bool(getattr(history, "project_mode", False))
         self._return_home = return_home
         self._embedded = embedded
@@ -214,6 +216,7 @@ class MainWindow(QMainWindow):
         self._recovery_options = [RecoveryPolicy() for _ in protocols]
         self._closing = False
         self._stopped = False
+        self.shutdown_losses = 0
         self._stopping_poll = False
         self._last_read: ReadUpdate | None = None
         self.point_table_pane = None
@@ -308,6 +311,11 @@ class MainWindow(QMainWindow):
         bridge.event.connect(self._handle_event, Qt.ConnectionType.QueuedConnection)
         bridge.stopped.connect(self._io_stopped, Qt.ConnectionType.QueuedConnection)
         self._load_history()
+        if self._history is not None:
+            # Journal writes leave the GUI thread; see ui/journal_writer.py.
+            self._journal_writer = JournalWriter(self._history, self)
+            self._journal_writer.rotated.connect(self._journal_rotated)
+            self._journal_writer.failed.connect(self._journal_failed)
         self._refresh()
 
     @property
@@ -1014,6 +1022,9 @@ class MainWindow(QMainWindow):
             scope = dict(device_id=device.id, protocol=device.profile.protocol, endpoint=device.profile.endpoint)
         try:
             if self._history is not None:
+                # Queue must be empty first, or a pending append lands after the
+                # clear and resurrects an entry that was just deleted.
+                self.flush_journal()
                 self._history.clear_log(**scope)
         except (OSError, ValueError) as error:
             self.feedback.setText(f"清空日志失败 · {error}")
@@ -1032,19 +1043,8 @@ class MainWindow(QMainWindow):
         return RetainedLog(tuple(self._all_entries), self._log_retention)
 
     def _append_journal(self, entry):
-        cleared = False
-        if self._history is not None:
-            try:
-                if self._history.append_entry(entry):
-                    self._all_entries.clear()
-                    self.journal.reset()
-                    if not self.journal_view.paused:
-                        self.detail.clear()
-                    cleared = True
-                    self._log_retention = replace(self._log_retention, rotated_at=datetime.now().astimezone(), clipped=False)
-            except OSError:
-                self._log_retention = replace(self._log_retention, incomplete=True)
-                self._history_failure("无法保存本地请求日志")
+        if self._journal_writer is not None:
+            self._journal_writer.append(entry)
         self._all_entries.insert(0, entry)
         expired = self._all_entries[VISIBLE_LOG_ROWS:]
         if expired and not self._log_retention.clipped:
@@ -1055,12 +1055,32 @@ class MainWindow(QMainWindow):
         if self._managed:
             for old in expired:
                 self.journal.discard_oldest(old)
-        if (entry.write is not None or entry.verification is not None or cleared
+        if (entry.write is not None or entry.verification is not None
                 or any(item is self._latest_write for item in expired)):
             self._refresh_write_summary(force=True)
         if (entry.verification is not None and not self.journal_view.paused
                 and self.log_table.currentIndex().isValid()):
             self._show_detail(self.log_table.currentIndex(), None)
+
+    def flush_journal(self, timeout: float = 5.0) -> bool:
+        """Wait until queued journal writes reach disk."""
+        return self._journal_writer.flush(timeout) if self._journal_writer is not None else True
+
+    def _journal_rotated(self, entry):
+        # Everything older than this entry has been cleared from disk; drop it
+        # from the in-memory list too so the two views agree.
+        keep = next((index for index, item in enumerate(self._all_entries) if item is entry), None)
+        del self._all_entries[0 if keep is None else keep + 1:]
+        self._log_retention = replace(self._log_retention, rotated_at=datetime.now().astimezone(), clipped=False)
+        self.journal.reset(tuple(item for item in self._all_entries if self._entry_visible(item)), force=True)
+        if not self.journal_view.paused:
+            self.detail.clear()
+        self._refresh_write_summary(force=True)
+        self._refresh()
+
+    def _journal_failed(self, message):
+        self._log_retention = replace(self._log_retention, incomplete=True)
+        self.statusBar().showMessage(message, 8000)
 
     def _complete_removal(self, device_id):
         profile = self._pending_removals.pop(device_id, None)
@@ -1325,14 +1345,42 @@ class MainWindow(QMainWindow):
 
     def _io_stopped(self):
         self._stopped = True
+        if self._journal_writer is not None:
+            # No further entries can arrive: the I/O loop is gone. Drain the
+            # queue before the window disappears so nothing is lost silently.
+            self._journal_writer.close()
+        self._report_shutdown_losses()
         if not self._embedded:
             self.close()
         self.stopped.emit()
 
-    def shutdown_embedded(self):
+    def _report_shutdown_losses(self):
+        """Say what the shutdown had to abandon instead of dropping it quietly."""
+        dropped = self._bridge.dropped_operations
+        if self._journal_writer is not None:
+            dropped += self._journal_writer.dropped
+        self.shutdown_losses = dropped
+        if not dropped:
+            return
+        logging.warning("关闭时丢弃了 %d 项未完成操作或日志", dropped)
+        if self._embedded:
+            self.statusBar().showMessage(f"关闭时丢弃了 {dropped} 项未完成操作或日志", 8000)
+
+    def _begin_shutdown(self) -> None:
+        """The one ordered shutdown entry point; safe to call more than once.
+
+        Stopping scheduling, closing sessions, draining writers and emitting
+        ``stopped`` happen in this order exactly once, whichever surface asked
+        for the close (window close button, embedded host, or a failed I/O loop).
+        """
+        if self._closing:
+            return
         self._closing = True
         self._refresh()
         self._bridge.shutdown()
+
+    def shutdown_embedded(self):
+        self._begin_shutdown()
 
     def closeEvent(self, event: QCloseEvent):
         if self._stopped:
@@ -1342,9 +1390,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         event.ignore()
-        self._closing = True
-        self._refresh()
-        self._bridge.shutdown()
+        self._begin_shutdown()
 
 
 def _clear_connection(form):

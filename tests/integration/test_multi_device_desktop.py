@@ -251,8 +251,12 @@ def test_closing_workbench_drains_all_clients_before_thread_stops(devices):
     QTimer.singleShot(0, discard)
     home.project_window.close()
     wait_for(lambda: not bridge._thread.is_alive())
-    app.processEvents()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # The window closes only once both bridges report stopped, and it is
+    # deleted through DeferredDelete, so keep pumping until it is really gone.
+    deadline = monotonic() + 3
+    while home.project_window is not None and monotonic() < deadline:
+        QTest.qWait(10)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert all(client.closed == 1 for client in clients)
     assert home.project_window is None
 
