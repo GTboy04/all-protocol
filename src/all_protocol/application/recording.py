@@ -680,6 +680,14 @@ class Recording:
             for table in tables
         }
 
+    def qualities(self) -> tuple[str, ...]:
+        rows = self._connection.execute("SELECT DISTINCT quality FROM samples ORDER BY quality")
+        return tuple(row[0] for row in rows)
+
+    def span(self) -> tuple[int, int] | None:
+        row = self._connection.execute("SELECT MIN(at_us), MAX(at_us) FROM samples").fetchone()
+        return (row[0], row[1]) if row[0] is not None else None
+
     def export_csv(self, path: str | Path, **filters) -> int:
         """Write samples as UTF-8 with BOM so Excel opens it without a charset dialog."""
         names = self.point_names()

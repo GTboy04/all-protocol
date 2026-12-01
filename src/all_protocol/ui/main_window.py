@@ -29,6 +29,7 @@ from ..project import validate_profile
 from ..storage import ConnectionProfile, LocalHistory, ProfileFields, VISIBLE_LOG_ROWS
 from .io_bridge import IoBridge
 from .journal_writer import JournalWriter
+from .recording_dialog import RecordingDialog
 from .widgets import add_field
 from .journal_view import JournalView
 from .bit_inspector import BitReading, show_bit_inspector
@@ -258,6 +259,8 @@ class MainWindow(QMainWindow):
         self.recovery_button.clicked.connect(self._edit_recovery)
         self.record_button = QPushButton("开始录制")
         self.record_button.clicked.connect(self._toggle_recording)
+        self.open_recording_button = QPushButton("打开录制…")
+        self.open_recording_button.clicked.connect(self._open_recording)
         self.record_status = QLabel()
         self.record_status.setObjectName("resultContext")
         self.recording_failed.connect(self._recording_failed, Qt.ConnectionType.QueuedConnection)
@@ -497,6 +500,7 @@ class MainWindow(QMainWindow):
             self.record_button.setEnabled(False)
             self.record_button.setToolTip("录制需要项目工作台")
             settings.addWidget(self.record_button, alignment=Qt.AlignmentFlag.AlignBottom)
+            settings.addWidget(self.open_recording_button, alignment=Qt.AlignmentFlag.AlignBottom)
         connection_layout.addLayout(settings)
         if self._managed:
             controls = QHBoxLayout()
@@ -511,6 +515,7 @@ class MainWindow(QMainWindow):
                 button.clicked.connect(callback)
                 controls.addWidget(button)
             controls.addWidget(self.record_button)
+            controls.addWidget(self.open_recording_button)
             controls.addWidget(self.record_status)
             self.batch_status = QLabel()
             self.batch_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -1151,6 +1156,21 @@ class MainWindow(QMainWindow):
     def _recording_failed(self, message: str):
         self.record_status.setText("● 录制出错")
         self.statusBar().showMessage(message, 10000)
+
+    def _open_recording(self):
+        folder = str(self._history.directory) if self._history is not None else ""
+        path, _ = QFileDialog.getOpenFileName(self, "打开录制文件", folder, "AllProtocol 录制 (*.aprec)")
+        if path:
+            self.show_recording(path)
+
+    def show_recording(self, path) -> bool:
+        try:
+            dialog = RecordingDialog(path, self)
+        except (OSError, ValueError) as error:
+            self.feedback.setText(f"无法打开录制文件 · {error}")
+            return False
+        dialog.exec()
+        return True
 
     def _journal_rotated(self, entry):
         # Everything older than this entry has been cleared from disk; drop it
