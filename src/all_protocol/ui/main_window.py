@@ -17,6 +17,7 @@ from ..application.contracts import (
     ReadUpdate, SessionState, TableReadUpdate, Target, WriteStatus, SubscriptionHealth,
 )
 from ..application.recovery import RecoveryPolicy
+from ..application.projection import RuntimeProjection
 from ..application.diagnostics import DiagnosticRow, verification_summary, write_evidence_lines
 from ..application.binary import binary_text, bit_pattern, target_kind
 from ..application.journal import LogRetention, RetainedLog
@@ -193,22 +194,14 @@ class MainWindow(QMainWindow):
         self.setMinimumWidth(0 if embedded else 640)
         self._bridge = bridge
         self._managed = isinstance(bridge.session, SessionManager)
+        self._runtime = RuntimeProjection()
         self._active_device_id = None
-        self._device_states = {}
-        self._device_tokens = {}
-        self._retired_tokens = set()
-        self._sample_stores = {}
-        self._sample_definitions = {}
-        self._last_reads = {}
-        self._quick_values = {}
         self._all_entries = []
         self._log_retention = LogRetention()
         self._write_context = None
         self._latest_write = None
         self._diagnostics = None
         self._pending_removals = {}
-        self._device_errors = {}
-        self._connection_configs = {}
         self._history = history
         self._project_mode = bool(getattr(history, "project_mode", False))
         self._return_home = return_home
@@ -219,7 +212,6 @@ class MainWindow(QMainWindow):
         self._forms = tuple(item.create_form() for item in protocols)
         self._form_intervals = [1000] * len(protocols)
         self._recovery_options = [RecoveryPolicy() for _ in protocols]
-        self._state = SessionState()
         self._closing = False
         self._stopped = False
         self._stopping_poll = False
@@ -330,6 +322,39 @@ class MainWindow(QMainWindow):
     def _session(self):
         return self._bridge.session.for_device(self._active_device_id) if self._managed else self._bridge.session
 
+    # -- runtime state accessors -----------------------------------------
+    #
+    # These read straight out of RuntimeProjection, which owns the per-device
+    # record.  ``_device_states`` and ``_sample_stores`` stay available as
+    # read-only views because tests and diagnostics inspect them.
+
+    @property
+    def _state(self) -> SessionState:
+        return self._runtime.state(self._active_device_id)
+
+    def _set_state(self, **changes) -> SessionState:
+        """Apply an optimistic local change to the displayed device."""
+        return self._runtime.update_state(self._active_device_id, **changes)
+
+    @property
+    def _device_states(self) -> dict[str, SessionState]:
+        return self._runtime.states()
+
+    @property
+    def _sample_stores(self) -> dict[str, SampleStore]:
+        return self._runtime.stores()
+
+    @property
+    def _device_tokens(self) -> dict[str, str]:
+        return self._runtime.tokens()
+
+    @property
+    def _retired_tokens(self) -> frozenset[str]:
+        return self._runtime.retired()
+
+    def _samples_for(self, device_id) -> SampleStore:
+        return self._runtime.samples_for(device_id, self._history.workspace.project.point_tables)
+
     def _device_for_profile(self, profile):
         return next((item for item in self._history.workspace.project.devices if item.profile.key == profile.key), None)
 
@@ -339,29 +364,19 @@ class MainWindow(QMainWindow):
         device = self._device_for_profile(profile)
         if device is None:
             return
-        state = self._device_states.get(device.id, SessionState())
-        config = self._connection_configs.get(device.id)
+        state = self._runtime.state(device.id)
+        config = self._runtime.config(device.id)
         if state.connection != ConnectionState.OFFLINE and config is not None and validate_profile(profile) != config:
             raise ValueError(f"设备「{device.name}」正在运行，请先断开再修改连接参数")
-
-    def _samples_for(self, device_id):
-        store = self._sample_stores.setdefault(device_id, SampleStore())
-        definitions = self._history.workspace.project.point_tables
-        if self._sample_definitions.get(device_id) is not definitions:
-            store.sync(tuple(table for table in definitions if table.device_id == device_id))
-            self._sample_definitions[device_id] = definitions
-        return store
 
     def _bind_device(self, device_id):
         if not self._managed or device_id == self._active_device_id:
             return
         previous = self._active_device_id
         if previous is not None:
-            self._device_states[previous] = self._state
-            self._last_reads[previous] = self._last_read
-            self._quick_values[previous] = tuple(self.results.items)
+            self._runtime.set_last_read(previous, self._last_read)
+            self._runtime.set_quick_values(previous, tuple(self.results.items))
         self._active_device_id = device_id
-        self._state = self._device_states.get(device_id, SessionState(device_id=device_id or ""))
         self._last_read = None
         self.results.reset()
         pane = self.point_table_pane
@@ -374,13 +389,13 @@ class MainWindow(QMainWindow):
         self._show_device_journal()
 
     def _restore_device_read(self):
-        update = self._last_reads.get(self._active_device_id)
+        update = self._runtime.last_read(self._active_device_id)
         if update is not None and update.command.target == self._form.target():
             self._last_read = update
-            self.results.reset(self._quick_values.get(self._active_device_id, ()))
+            self.results.reset(self._runtime.quick_values(self._active_device_id))
 
     def workspace_device_status(self, device_id):
-        return self._device_states.get(device_id, SessionState()).connection, self._device_errors.get(device_id, "")
+        return self._runtime.connection(device_id), self._runtime.error(device_id)
 
     def select_workspace_device(self, device_id, *, points=False, table_id=None):
         if device_id != self._active_device_id:
@@ -702,7 +717,7 @@ class MainWindow(QMainWindow):
             if device is not None:
                 self._pending_removals[device.id] = profile
                 if device.id == self._active_device_id:
-                    self._state = replace(self._state, connection=ConnectionState.CLOSING)
+                    self._set_state(connection=ConnectionState.CLOSING)
                 self._bridge.submit(self._bridge.session.remove(device.id))
                 self._refresh()
             return
@@ -800,7 +815,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_connection(self):
         if self._state.connection in (ConnectionState.ONLINE, ConnectionState.CONNECTING, ConnectionState.WAITING):
-            self._state = replace(self._state, connection=ConnectionState.CLOSING)
+            self._set_state(connection=ConnectionState.CLOSING)
             self._bridge.submit(self._session.disconnect())
         elif self._state.connection == ConnectionState.OFFLINE:
             try:
@@ -817,7 +832,7 @@ class MainWindow(QMainWindow):
                 self._restore_device_read()
                 self._refresh()
                 return
-            self._state = replace(self._state, connection=ConnectionState.CONNECTING, endpoint=endpoint)
+            self._set_state(connection=ConnectionState.CONNECTING, endpoint=endpoint)
             self._bridge.submit(self._session.connect(self._registration, config, endpoint,
                                                       self._recovery_options[self.protocol.currentIndex()]))
         self._refresh()
@@ -867,8 +882,8 @@ class MainWindow(QMainWindow):
         if (device is None or device.id != table.device_id
                 or self._state.connection != ConnectionState.ONLINE):
             return
-        self._state = replace(self._state, busy=True, queued=self._state.queued + 1,
-                              manual_tables=tuple(set(self._state.manual_tables) | {table.id}))
+        self._set_state(busy=True, queued=self._state.queued + 1,
+                        manual_tables=tuple(set(self._state.manual_tables) | {table.id}))
         self._refresh()
         commands = tuple((point.id, Command(point.target)) for point in table.points)
         self._bridge.submit(self._session.execute_table(table.id, commands))
@@ -895,7 +910,7 @@ class MainWindow(QMainWindow):
 
     def _verify_write(self, entry):
         if self._can_verify_write(entry):
-            self._state = replace(self._state, busy=True, queued=self._state.queued + 1)
+            self._set_state(busy=True, queued=self._state.queued + 1)
             self._refresh()
             self._bridge.submit(self._session.verify_write(entry))
 
@@ -908,8 +923,8 @@ class MainWindow(QMainWindow):
     def _execute(self, command: Command, interval_ms: int | None = None):
         self.feedback.clear()
         self._remember_connection(self._state.endpoint)
-        self._state = replace(self._state, busy=True, queued=self._state.queued + int(interval_ms is None),
-                              polling=self._state.polling or interval_ms is not None)
+        self._set_state(busy=True, queued=self._state.queued + int(interval_ms is None),
+                        polling=self._state.polling or interval_ms is not None)
         self._refresh()
         self._bridge.submit(self._session.execute(command, interval_ms))
 
@@ -920,7 +935,7 @@ class MainWindow(QMainWindow):
 
     def _poll_table(self, table, start):
         if start:
-            self._state = replace(self._state, polling_groups=self._state.polling_groups + (table.id,))
+            self._set_state(polling_groups=self._state.polling_groups + (table.id,))
             commands = tuple((point.id, Command(point.target)) for point in table.points)
             self._bridge.submit(self._session.start_table_polling(table.id, commands, table.interval_ms))
         else:
@@ -1055,9 +1070,6 @@ class MainWindow(QMainWindow):
             except OSError:
                 self._history_failure("设备已断开，但无法移除配置")
                 return
-        token = self._device_tokens.pop(device_id, None)
-        if token:
-            self._retired_tokens.add(token)
         if device_id == self._active_device_id:
             self._bind_device(None)
         for form in self._forms:
@@ -1067,9 +1079,7 @@ class MainWindow(QMainWindow):
                 continue
             if profile is not None and endpoint == profile.endpoint:
                 _clear_connection(form)
-        for cache in (self._device_states, self._last_reads, self._quick_values, self._sample_stores,
-                      self._sample_definitions, self._device_errors, self._connection_configs):
-            cache.pop(device_id, None)
+        self._runtime.forget(device_id)
         self._show_profiles(self._history.profiles())
         self._show_device_journal()
         self._refresh()
@@ -1087,59 +1097,26 @@ class MainWindow(QMainWindow):
             return
         if not any(device.id == device_id for device in self._history.workspace.project.devices):
             return
-        if event.runtime_id in self._retired_tokens:
-            return
-        expected = self._device_tokens.get(device_id)
-        if event.runtime_id and expected is not None and event.runtime_id != expected:
-            return
-        if event.runtime_id:
-            self._device_tokens[device_id] = event.runtime_id
         if isinstance(payload, DeviceRemoved):
-            self._complete_removal(device_id)
+            if self._runtime.accept(device_id, event.runtime_id):
+                self._complete_removal(device_id)
             return
-        state = self._device_states.get(device_id, SessionState(device_id=device_id))
+        # The projection records the event for every device; only the device on
+        # screen additionally drives widgets.  This replaces the previous split
+        # where the bound device took a separate path and background devices
+        # merely cached their payload.
+        outcome = self._runtime.apply(
+            event,
+            bound_device_id=self._active_device_id,
+            tables=self._history.workspace.project.point_tables,
+        )
+        if not outcome.accepted:
+            return
         if isinstance(payload, JournalEntry):
             self._append_journal(payload)
-            if event.generation >= state.generation:
-                if payload.error:
-                    self._device_errors[device_id] = payload.detail or payload.outcome
-                elif payload.operation in ("连接", "读取", "写入", "断开"):
-                    self._device_errors.pop(device_id, None)
-            if device_id == self._active_device_id and (payload.error or payload.operation == "写入"):
+            if outcome.bound and (payload.error or payload.operation == "写入"):
                 self.feedback.setText(f"{payload.outcome} · {payload.detail}" if payload.detail else payload.outcome)
-        elif event.generation < state.generation:
-            return
-        elif isinstance(payload, SessionState):
-            self._device_states[device_id] = payload
-            if event.config is not None:
-                self._connection_configs[device_id] = event.config
-            if device_id == self._active_device_id:
-                self._handle_event(payload)
-                return
-            store = self._samples_for(device_id)
-            store.set_generation(payload.generation)
-            if payload.connection != ConnectionState.ONLINE:
-                store.disconnect()
-        elif isinstance(payload, ReadUpdate):
-            previous = self._last_reads.get(device_id)
-            if payload.points is not None:
-                self._last_reads[device_id] = payload
-                self._quick_values[device_id] = payload.points
-            elif previous is not None and previous.command.target == payload.command.target:
-                self._last_reads[device_id] = replace(previous, points=None)
-            if device_id == self._active_device_id:
-                self._handle_event(payload)
-                return
-        elif isinstance(payload, TableReadUpdate):
-            if device_id == self._active_device_id:
-                self._handle_event(payload)
-                return
-            store = self._samples_for(device_id)
-            store.set_generation(state.generation)
-            store.update(payload)
-        elif isinstance(payload, SubscriptionHealth):
-            self._samples_for(device_id).update_health(payload)
-        elif isinstance(payload, OperationRejected) and device_id == self._active_device_id:
+        elif outcome.bound and not isinstance(payload, SubscriptionHealth):
             self._handle_event(payload)
             return
         self._refresh()
@@ -1151,10 +1128,10 @@ class MainWindow(QMainWindow):
             device = devices.get(profile.key)
             if device is None:
                 continue
-            state = self._device_states.get(device.id, SessionState())
+            state = self._runtime.state(device.id)
             self.recent_connections.setItemText(index, f"[{state.connection}] {self.protocol.itemText(self.protocol.findData(profile.protocol))} · {profile.endpoint}")
-            self.recent_connections.setItemData(index, self._device_errors.get(device.id) or profile.endpoint, Qt.ItemDataRole.ToolTipRole)
-        states = [self._device_states.get(item.id, SessionState()) for item in devices.values()]
+            self.recent_connections.setItemData(index, self._runtime.error(device.id) or profile.endpoint, Qt.ItemDataRole.ToolTipRole)
+        states = [self._runtime.state(item.id) for item in devices.values()]
         online = sum(state.connection == ConnectionState.ONLINE for state in states)
         pending = sum(state.connection in (ConnectionState.CONNECTING, ConnectionState.CLOSING, ConnectionState.WAITING) for state in states)
         self.overview.setText(f"已连接 {online}/{len(devices)} · 处理中 {pending}")
@@ -1169,7 +1146,7 @@ class MainWindow(QMainWindow):
         if isinstance(event, SessionState):
             if event.generation < self._state.generation:
                 return
-            self._state = event
+            self._runtime.set_state(self._active_device_id, event)
             if not event.polling:
                 self._stopping_poll = False
         elif isinstance(event, JournalEntry):
@@ -1343,8 +1320,6 @@ class MainWindow(QMainWindow):
         if self.point_table_pane is not None:
             self.point_table_pane.refresh(state, self._closing)
         if self._managed:
-            if self._active_device_id is not None:
-                self._device_states[self._active_device_id] = state
             self._refresh_device_labels()
             self.workspace_changed.emit()
 
