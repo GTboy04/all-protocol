@@ -391,3 +391,57 @@ def test_closing_the_workbench_finishes_an_open_recording(devices, tmp_path):
     with Recording(path) as recording:
         assert not recording.interrupted, "a normal exit must not look like a crash"
         assert recording.meta.end_reason == "程序退出"
+
+
+def test_trend_charts_a_device_that_is_not_on_screen(devices):
+    """The point of the projection: a background device keeps its own history."""
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    key = ("mb", "mb-table", "mb-point")
+    window.point_views.setCurrentIndex(2)
+    window.trend_pane.device_box.setCurrentIndex(window.trend_pane.device_box.findData("mb"))
+    window.trend_pane._fill_tables()
+    window.trend_pane._fill_points()
+    window.trend_pane._add()
+    assert window._trends.subscribed() == (key,)
+
+    before = len(window._trends.series(key))
+    wait_for(lambda: len(window._trends.series(key)) > before + 1)
+
+    assert window._active_device_id == "s7", "the charted device is not the one on screen"
+    series = window._trends.series(key)
+    assert {sample.value for sample in series} == {235}, "the background device's own values"
+    assert all(sample.quality is Quality.GOOD for sample in series)
+
+
+def test_a_trend_keeps_growing_after_the_operator_switches_device(devices):
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    key = ("mb", "mb-table", "mb-point")
+    assert window._trends.subscribe(key)
+    before = len(window._trends.series(key))
+    wait_for(lambda: len(window._trends.series(key)) > before)
+
+    choose(window, "modbus-tcp")
+    assert window._active_device_id == "mb"
+    seen = len(window._trends.series(key))
+    wait_for(lambda: len(window._trends.series(key)) > seen)
+
+
+def test_removing_a_device_drops_its_trend(devices):
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    key = ("s7", "s7-table", "s7-point")
+    window.trend_pane.device_box.setCurrentIndex(window.trend_pane.device_box.findData("s7"))
+    window.trend_pane._fill_tables()
+    window.trend_pane._fill_points()
+    window.trend_pane._add()
+    wait_for(lambda: window._trends.series(key))
+
+    window.disconnect_all_button.click()
+    wait_for(lambda: all(state.connection != ConnectionState.ONLINE
+                         for state in window._device_states.values()))
+    window._pending_removals["s7"] = window._history.workspace.project.devices[1].profile
+    window._complete_removal("s7")
+
+    assert window._trends.subscribed() == (), "a removed device must not keep a charted series"

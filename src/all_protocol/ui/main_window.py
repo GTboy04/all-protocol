@@ -19,6 +19,7 @@ from ..application.contracts import (
 from ..application.recovery import RecoveryPolicy
 from ..application.projection import RuntimeProjection
 from ..application.recorder import Recorder
+from ..application.trends import TrendBuffer
 from ..application.diagnostics import DiagnosticRow, verification_summary, write_evidence_lines
 from ..application.binary import binary_text, bit_pattern, target_kind
 from ..application.journal import LogRetention, RetainedLog
@@ -30,6 +31,7 @@ from ..storage import ConnectionProfile, LocalHistory, ProfileFields, VISIBLE_LO
 from .io_bridge import IoBridge
 from .journal_writer import JournalWriter
 from .recording_dialog import RecordingDialog
+from .trend_view import TrendPane
 from .widgets import add_field
 from .journal_view import JournalView
 from .bit_inspector import BitReading, show_bit_inspector
@@ -212,6 +214,10 @@ class MainWindow(QMainWindow):
         # Identity of the (devices, point_tables) pair last handed to the
         # recorder; both are replaced wholesale on edit, so identity is cheap.
         self._recording_signature = None
+        # Always present in project mode: trends subscribe to a bounded subset
+        # of points, so the buffer costs nothing until a point is charted.
+        self._trends = TrendBuffer()
+        self.trend_pane: TrendPane | None = None
         self._project_mode = bool(getattr(history, "project_mode", False))
         self._return_home = return_home
         self._embedded = embedded
@@ -590,6 +596,17 @@ class MainWindow(QMainWindow):
             self.point_views.setAccessibleName("点位视图")
             self.point_views.addTab(quick, "快速读写")
             self.point_views.addTab(self.point_table_pane, "点表")
+            project = self._history.workspace.project
+            self.trend_pane = TrendPane(
+                self._trends,
+                devices=lambda: [(device.id, device.name) for device in project.devices],
+                tables_for=lambda device_id: [(table.id, table.name)
+                                              for table in project.point_tables if table.device_id == device_id],
+                points_for=lambda device_id, table_id: next(
+                    ([(point.id, point.name) for point in table.points]
+                     for table in project.point_tables if table.id == table_id), ()),
+            )
+            self.point_views.addTab(self.trend_pane, "趋势")
             content = self.point_views
         self.journal_panel, journal_layout = _panel()
         if not self._embedded:
@@ -1206,6 +1223,8 @@ class MainWindow(QMainWindow):
             if profile is not None and endpoint == profile.endpoint:
                 _clear_connection(form)
         self._runtime.forget(device_id)
+        if self.trend_pane is not None:
+            self.trend_pane.forget_device(device_id)
         self._show_profiles(self._history.profiles())
         self._show_device_journal()
         self._refresh()
@@ -1240,10 +1259,11 @@ class MainWindow(QMainWindow):
         )
         if not outcome.accepted:
             return
-        # Every device's events reach the recorder, bound or not: that is the
-        # single stream the recording file exists to capture.
+        # Every device's events reach the recorder and the trend buffer, bound
+        # or not: that is the single stream both of them exist to consume.
         if self._recorder is not None:
             self._recorder.observe(event)
+        self._trends.observe(event)
         if isinstance(payload, JournalEntry):
             self._append_journal(payload)
             if outcome.bound and (payload.error or payload.operation == "写入"):
@@ -1267,6 +1287,8 @@ class MainWindow(QMainWindow):
         online = sum(state.connection == ConnectionState.ONLINE for state in states)
         pending = sum(state.connection in (ConnectionState.CONNECTING, ConnectionState.CLOSING, ConnectionState.WAITING) for state in states)
         self.overview.setText(f"已连接 {online}/{len(devices)} · 处理中 {pending}")
+        if self.trend_pane is not None:
+            self.trend_pane.refresh_devices()
         self.new_device_button.setEnabled(not self._closing)
         self.connect_all_button.setEnabled(bool(devices) and not self._closing)
         self.disconnect_all_button.setEnabled(bool(online or pending) and not self._closing)
