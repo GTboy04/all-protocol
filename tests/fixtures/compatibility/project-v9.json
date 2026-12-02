@@ -1,0 +1,415 @@
+{
+  "format": "all-protocol-project",
+  "schema_version": 9,
+  "name": "四协议兼容样例",
+  "devices": [
+    {
+      "id": "device-modbus-tcp",
+      "name": "设备 modbus-tcp",
+      "profile": {
+        "protocol": "modbus-tcp",
+        "endpoint": "127.0.0.1:1502",
+        "fields": {
+          "host": "127.0.0.1",
+          "port": 1502,
+          "timeout_ms": 500,
+          "unit_id": 7,
+          "area": "HR",
+          "offset": 0,
+          "count": 1,
+          "data_type": "UInt16",
+          "order": "big",
+          "recovery_enabled": 1,
+          "recovery_interval_ms": 1000,
+          "recovery_max_interval_ms": 30000,
+          "recovery_max_attempts": 5,
+          "recovery_restore_reads": 1
+        },
+        "interval_ms": 750
+      }
+    },
+    {
+      "id": "device-s7",
+      "name": "设备 s7",
+      "profile": {
+        "protocol": "s7",
+        "endpoint": "127.0.0.1:1102 · Rack 0 / Slot 1",
+        "fields": {
+          "host": "127.0.0.1",
+          "port": 1102,
+          "rack": 0,
+          "slot": 1,
+          "timeout_ms": 3000,
+          "area": "DB",
+          "db": 3,
+          "offset": 4,
+          "data_type": "Real",
+          "count": 1,
+          "bit": 0
+        },
+        "interval_ms": 750
+      }
+    },
+    {
+      "id": "device-modbus-rtu",
+      "name": "设备 modbus-rtu",
+      "profile": {
+        "protocol": "modbus-rtu",
+        "endpoint": "COM101",
+        "fields": {
+          "serial_port": "COM101",
+          "baudrate": 9600,
+          "parity": "E",
+          "stopbits": 1,
+          "timeout_ms": 3000,
+          "unit_id": 4,
+          "area": "HR",
+          "offset": 2,
+          "count": 1,
+          "data_type": "Float32",
+          "order": "swap_words"
+        },
+        "interval_ms": 750
+      }
+    },
+    {
+      "id": "device-opcua",
+      "name": "设备 opcua",
+      "profile": {
+        "protocol": "opcua",
+        "endpoint": "opc.tcp://127.0.0.1:4840/allprotocol/",
+        "fields": {
+          "url": "opc.tcp://127.0.0.1:4840/allprotocol/",
+          "security": "None/None",
+          "identity_id": "",
+          "timeout_ms": 3000,
+          "namespace_uri": "urn:example:allprotocol:compat",
+          "identifier_type": "s",
+          "identifier": "累计计数",
+          "data_type": "UInt64",
+          "count": 1
+        },
+        "interval_ms": 750
+      }
+    }
+  ],
+  "servers": {
+    "modbus-tcp": {
+      "schema_version": 5,
+      "protocol": "modbus-tcp",
+      "host": "127.0.0.1",
+      "port": 1502,
+      "stations": [
+        {
+          "unit_id": 7,
+          "name": "示例站",
+          "points": [
+            {
+              "area": "HR",
+              "offset": 0,
+              "initial": 42,
+              "name": "输入",
+              "data_type": null,
+              "order": "big",
+              "bit_definitions": [
+                {
+                  "bit": 0,
+                  "name": "启动",
+                  "zero": "停止",
+                  "one": "运行"
+                }
+              ]
+            },
+            {
+              "area": "HR",
+              "offset": 10,
+              "initial": 12,
+              "name": "输出",
+              "data_type": null,
+              "order": "big"
+            }
+          ],
+          "extensions": [
+            {
+              "id": "compat-extension",
+              "name": "示例联动",
+              "rules": [
+                {
+                  "id": "fixed",
+                  "source": {
+                    "area": "HR",
+                    "offset": 0
+                  },
+                  "value": 42,
+                  "steps": [
+                    {
+                      "at_ms": 0,
+                      "values": [
+                        {
+                          "target": {
+                            "area": "HR",
+                            "offset": 10
+                          },
+                          "value": 12
+                        }
+                      ]
+                    }
+                  ],
+                  "op": "eq",
+                  "completion": "hold",
+                  "abs_tol": null,
+                  "rel_tol": null,
+                  "fire_initial": false,
+                  "cancel_on_false": false
+                }
+              ],
+              "mode": "form",
+              "source": "",
+              "enabled": true,
+              "sdk_version": 1,
+              "signatures": [
+                [
+                  "HR",
+                  0,
+                  "UInt16",
+                  "big",
+                  1
+                ],
+                [
+                  "HR",
+                  10,
+                  "UInt16",
+                  "big",
+                  1
+                ]
+              ],
+              "checked_digest": "f9c2e2af7251aa70b1407c124ea68d5df86c253df467070ee23ff845ee5d5071"
+            }
+          ]
+        }
+      ]
+    },
+    "s7": {
+      "schema_version": 1,
+      "protocol": "s7",
+      "host": "127.0.0.1",
+      "port": 1102,
+      "points": [
+        {
+          "target": {
+            "area": 132,
+            "db": 3,
+            "offset": 4,
+            "data_type": "Real",
+            "count": 1,
+            "bit": 0
+          },
+          "initial": 23.5,
+          "name": "温度"
+        }
+      ]
+    },
+    "modbus-rtu": {
+      "schema_version": 2,
+      "protocol": "modbus-rtu",
+      "stations": [
+        {
+          "unit_id": 4,
+          "name": "温度站",
+          "points": [
+            {
+              "area": "HR",
+              "offset": 2,
+              "initial": 25.5,
+              "name": "温度",
+              "data_type": "Float32",
+              "order": "swap_words"
+            }
+          ]
+        },
+        {
+          "unit_id": 5,
+          "name": "备用站",
+          "points": [
+            {
+              "area": "HR",
+              "offset": 0,
+              "initial": 7,
+              "name": "状态",
+              "data_type": null,
+              "order": "big"
+            }
+          ]
+        }
+      ],
+      "serial_port": "COM102",
+      "baudrate": 9600,
+      "parity": "E",
+      "stopbits": 1,
+      "timeout_ms": 3000
+    },
+    "opcua": {
+      "schema_version": 2,
+      "protocol": "opcua",
+      "host": "127.0.0.1",
+      "port": 4840,
+      "security": "Disabled",
+      "namespace_uri": "urn:example:allprotocol:compat",
+      "points": [
+        {
+          "target": {
+            "namespace_uri": "urn:example:allprotocol:compat",
+            "identifier_type": "s",
+            "identifier": "累计计数",
+            "data_type": "UInt64",
+            "count": 1
+          },
+          "initial": 18446744073709551615,
+          "name": "计数器",
+          "writable": false,
+          "bit_definitions": [
+            {
+              "bit": 63,
+              "name": "最高位",
+              "zero": "清除",
+              "one": "置位"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "point_tables": [
+    {
+      "id": "table-modbus-tcp",
+      "device_id": "device-modbus-tcp",
+      "name": "运行参数",
+      "points": [
+        {
+          "id": "point-modbus-tcp",
+          "name": "状态值",
+          "target": {
+            "unit_id": 7,
+            "area": "HR",
+            "offset": 0,
+            "count": 1,
+            "data_type": "UInt16",
+            "order": "big"
+          },
+          "unit": "",
+          "scale": 1,
+          "offset": 0,
+          "description": "说明含逗号,引号\"及\n换行",
+          "precision": 0,
+          "bit_definitions": [
+            {
+              "bit": 0,
+              "name": "启动",
+              "zero": "停止",
+              "one": "运行"
+            }
+          ]
+        }
+      ],
+      "interval_ms": 750,
+      "stale_after_ms": 4500
+    },
+    {
+      "id": "table-s7",
+      "device_id": "device-s7",
+      "name": "运行参数",
+      "points": [
+        {
+          "id": "point-s7",
+          "name": "状态值",
+          "target": {
+            "area": "DB",
+            "db": 3,
+            "offset": 4,
+            "data_type": "Real",
+            "count": 1,
+            "bit": 0
+          },
+          "unit": "℃",
+          "scale": 0.1,
+          "offset": -2,
+          "description": "说明含逗号,引号\"及\n换行",
+          "precision": 2
+        }
+      ],
+      "interval_ms": 750,
+      "stale_after_ms": 4500
+    },
+    {
+      "id": "table-modbus-rtu",
+      "device_id": "device-modbus-rtu",
+      "name": "运行参数",
+      "points": [
+        {
+          "id": "point-modbus-rtu",
+          "name": "状态值",
+          "target": {
+            "unit_id": 4,
+            "area": "HR",
+            "offset": 2,
+            "count": 1,
+            "data_type": "Float32",
+            "order": "swap_words"
+          },
+          "unit": "℃",
+          "scale": 0.1,
+          "offset": -2,
+          "description": "说明含逗号,引号\"及\n换行",
+          "precision": 2
+        }
+      ],
+      "interval_ms": 750,
+      "stale_after_ms": 4500
+    },
+    {
+      "id": "table-opcua",
+      "device_id": "device-opcua",
+      "name": "运行参数",
+      "points": [
+        {
+          "id": "point-opcua",
+          "name": "状态值",
+          "target": {
+            "namespace_uri": "urn:example:allprotocol:compat",
+            "identifier_type": "s",
+            "identifier": "累计计数",
+            "data_type": "UInt64",
+            "count": 1
+          },
+          "unit": "",
+          "scale": 1,
+          "offset": 0,
+          "description": "说明含逗号,引号\"及\n换行",
+          "precision": 0,
+          "bit_definitions": [
+            {
+              "bit": 63,
+              "name": "最高位",
+              "zero": "清除",
+              "one": "置位"
+            }
+          ]
+        }
+      ],
+      "interval_ms": 750,
+      "stale_after_ms": 4500
+    }
+  ],
+  "workspace_layout": {
+    "version": 1,
+    "navigation": 220,
+    "journal": 290,
+    "journal_visible": true,
+    "selection": [
+      "table",
+      "table-opcua"
+    ],
+    "server_values": false,
+    "navigation_visible": true
+  }
+}

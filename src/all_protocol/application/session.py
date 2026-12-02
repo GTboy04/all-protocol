@@ -11,10 +11,12 @@ from uuid import uuid4
 
 from .contracts import (
     Client, ClientError, ClientEvents, Command, ConnectionState, ErrorKind,
-    JournalEntry, OperationRejected, Point, ProtocolRegistration, ReadUpdate, SessionState, TableReadUpdate,
+    JournalEntry, OperationRejected, OperationResult, Point, ProtocolRegistration, ReadUpdate, SessionState,
+    TableReadUpdate,
     VerificationOptions, VerificationResult, VerificationStatus, WritableClient, WriteResult, WriteStatus, SubscriptionHealth,
 )
 from .scheduling import RequestScheduler, Work, table_work
+from .schedule_metrics import ProtocolTiming
 from .recovery import RecoveryPolicy
 
 
@@ -31,7 +33,7 @@ async def wait_for_work(wake, delay):
 class Session:
     """Owns the connection and all its tasks on one asyncio event loop."""
 
-    def __init__(self, emit: Callable, *, clock=monotonic, wait=wait_for_work, queue_capacity=32):
+    def __init__(self, emit: Callable, *, clock=monotonic, wait=wait_for_work, queue_capacity=32, schedule_metrics=None):
         self._emit = emit
         self._state = SessionState()
         self._ids = count(1)
@@ -40,10 +42,11 @@ class Session:
         self._task: asyncio.Task | None = None
         self._verification_task: asyncio.Task | None = None
         self._verification_reading = False
-        self._scheduler = RequestScheduler(clock=clock, capacity=queue_capacity)
+        self._scheduler = RequestScheduler(clock=clock, capacity=queue_capacity, metrics=schedule_metrics)
         self._wait = wait
         self._wake = asyncio.Event()
         self._waiters = {}
+        self._results: dict[int, OperationResult] = {}
         self._packets: list[tuple[bool, bytes]] | None = None
         self._writable = False
         self._generation = 0
@@ -296,7 +299,7 @@ class Session:
             raise ClientError(ErrorKind.INPUT, "轮询仅支持读取，且间隔为 200–30000 ms")
         group = self._start_group("__quick__", (Work(command),), interval_ms, stop_on_error=True)
         if group is None:
-            return False
+            return OperationResult(successful=False)
         waiter = self._waiters[group.id]
         try:
             return await waiter
@@ -313,7 +316,8 @@ class Session:
                 or write.status not in (WriteStatus.ACKNOWLEDGED, WriteStatus.UNKNOWN)
                 or (entry.protocol, entry.endpoint) != (self._protocol, self._state.endpoint)):
             self._reject("独立核对", "请选择当前连接的已应答或结果未知的写入")
-            return False
+            return OperationResult(successful=False, operation="独立核对",
+                                   detail="请选择当前连接的已应答或结果未知的写入")
         return await self._submit((Work(Command(write.target), verify_write=entry),))
 
     async def execute_table(self, table_id: str, commands: tuple[tuple[str, Command], ...]):
@@ -449,12 +453,12 @@ class Session:
             operation_name = "独立核对"
         if not self._online():
             self._reject(operation_name, "当前未连接，请求未发送", table_id)
-            return False
+            return OperationResult(successful=False, operation=operation_name, detail="当前未连接，请求未发送")
         try:
             operation = self._scheduler.submit(items)
         except ValueError as error:
             self._reject(operation_name, str(error), table_id)
-            return False
+            return OperationResult(successful=False, operation=operation_name, detail=str(error))
         waiter = asyncio.get_running_loop().create_future()
         self._waiters[operation.id] = waiter
         self._finish_operations()
@@ -498,12 +502,21 @@ class Session:
                      manual_tables=tuple(sorted({item.table_id for operation in scheduler.operations.values()
                                                  for item in operation.items if item.table_id})))
 
+    def _record_result(self, operation_id, result):
+        previous = self._results.get(operation_id)
+        self._results[operation_id] = result if previous is None else previous.merge(result)
+
     def _finish_operations(self):
         while self._scheduler.finished:
             operation_id, successful = self._scheduler.finished.pop(0)
             waiter = self._waiters.pop(operation_id, None)
+            # Explicit None check: a failed OperationResult is falsy, and `or`
+            # here would discard exactly the result that carries the failure.
+            result = self._results.pop(operation_id, None)
+            if result is None:
+                result = OperationResult(successful=successful)
             if waiter is not None and not waiter.done():
-                waiter.set_result(successful)
+                waiter.set_result(result)
 
     def _launch(self):
         self._sync_schedule()
@@ -521,29 +534,40 @@ class Session:
                     continue
                 self._sync_schedule()
                 successful = False
+                operation_id = item.owner.id
+                result = OperationResult(successful=False)
                 try:
-                    work, operation_id = item.work, item.owner.id
+                    work = item.work
                     if work.verify_write is not None:
-                        successful = await self._verify(work.verify_write, operation_id, independent=True)
+                        verified = await self._verify(work.verify_write, operation_id, independent=True)
+                        successful = (verified is not None and verified.verification is not None
+                                      and verified.verification.status == VerificationStatus.MATCH)
+                        result = OperationResult.from_entry(verified) if verified is not None else result
+                        result = replace(result, successful=successful)
                     else:
                         context = (work.table_id, work.members) if work.table_id else None
                         entry = await self._request(self._client, work.command, read_context=context,
                                                     operation_id=operation_id)
                         successful = entry.error is None
+                        result = OperationResult.from_entry(entry)
                         if (successful and entry.write is not None and entry.write.options is not None
                                 and entry.write.options.delay_ms is not None):
                             if self._online() and operation_id in self._scheduler.operations:
-                                await self._verify(entry, operation_id)
+                                verified = await self._verify(entry, operation_id)
+                                if verified is not None and verified.verification is not None:
+                                    result = replace(result, verification=verified.verification)
                             else:
                                 self._verification_unavailable(entry, operation_id, False, "连接断开或任务已取消")
                 finally:
+                    self._record_result(operation_id, result)
                     self._scheduler.complete(item, successful)
                     self._finish_operations()
                     self._sync_schedule()
         finally:
             self._task = None
 
-    async def _verify(self, write: JournalEntry, operation_id: int, *, independent=False) -> bool:
+    async def _verify(self, write: JournalEntry, operation_id: int, *, independent=False) -> JournalEntry | None:
+        """Run the read-back and return its journal entry, or None when it never ran."""
         options = write.write.options or VerificationOptions()
 
         async def read_after_delay():
@@ -558,14 +582,13 @@ class Session:
 
         self._verification_task = task = asyncio.create_task(read_after_delay())
         try:
-            entry = await task
-            return entry is not None and entry.verification.status == VerificationStatus.MATCH
+            return await task
         except asyncio.CancelledError:
             if not self._verification_reading:
                 self._verification_unavailable(write, operation_id, independent, "回读发送前已取消")
             if asyncio.current_task().cancelling():
                 raise
-            return False
+            return None
         finally:
             self._verification_task = None
             self._verification_reading = False
@@ -609,6 +632,7 @@ class Session:
         failure = None
         canceled = False
         values = command.values
+        protocol_start = self._scheduler.clock()
         try:
             function = client.function(command)
             if values is None:
@@ -632,6 +656,10 @@ class Session:
             failure = self._failure(error)
         finally:
             self._packets = None
+            if self._scheduler.metrics is not None:
+                self._scheduler.metrics.record(ProtocolTiming(
+                    operation_id, request_id, command.operation, protocol_start, self._scheduler.clock(),
+                    str(failure.kind) if failure else None, canceled))
         write = verification = None
         detail = self._detail(failure) if failure else ""
         if values is not None:

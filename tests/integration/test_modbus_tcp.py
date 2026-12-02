@@ -140,7 +140,7 @@ def test_fragmented_modbus_response_is_logged_once(split_at, drop_tail):
             session = Session(events.append)
             await session.connect(MODBUS, config, config.endpoint)
             try:
-                successful = await session.execute(Command(ModbusTarget(1, Area.HR, 0, 1)))
+                successful = bool(await session.execute(Command(ModbusTarget(1, Area.HR, 0, 1))))
                 frame = bytes.fromhex("00 01 00 00 00 05 01 03 02 00 19")
                 entry = entries(events)[-1]
                 assert successful == (not drop_tail)

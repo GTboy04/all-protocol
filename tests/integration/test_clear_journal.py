@@ -72,6 +72,7 @@ def test_client_pause_keeps_history_live_and_clear_discards_pending(qt_applicati
         window._append_journal(newer)
         assert window.journal.items == [old]
         assert window.detail.toPlainText() == detail
+        assert window.flush_journal()
         assert history.recent_entries() == (newer, old)
         assert window.report_log().entries == (newer, old)
         window.journal_view.pause_button.click()

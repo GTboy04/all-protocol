@@ -1,0 +1,96 @@
+{
+  "schema_version": 6,
+  "protocol": "modbus-tcp",
+  "host": "127.0.0.1",
+  "port": 1502,
+  "stations": [
+    {
+      "unit_id": 7,
+      "name": "示例站",
+      "points": [
+        {
+          "area": "HR",
+          "offset": 0,
+          "initial": 42,
+          "name": "输入",
+          "data_type": null,
+          "order": "big",
+          "bit_definitions": [
+            {
+              "bit": 0,
+              "name": "启动",
+              "zero": "停止",
+              "one": "运行"
+            }
+          ]
+        },
+        {
+          "area": "HR",
+          "offset": 10,
+          "initial": 12,
+          "name": "输出",
+          "data_type": null,
+          "order": "big"
+        }
+      ],
+      "extensions": [
+        {
+          "id": "compat-extension",
+          "name": "示例联动",
+          "rules": [
+            {
+              "id": "copy",
+              "source": null,
+              "value": 0,
+              "steps": [
+                {
+                  "at_ms": 100,
+                  "values": [
+                    {
+                      "target": {
+                        "area": "HR",
+                        "offset": 10
+                      },
+                      "value": 0,
+                      "value_source": {
+                        "area": "HR",
+                        "offset": 0
+                      }
+                    }
+                  ]
+                }
+              ],
+              "op": "always",
+              "completion": "hold",
+              "abs_tol": null,
+              "rel_tol": null,
+              "fire_initial": false,
+              "cancel_on_false": false
+            }
+          ],
+          "mode": "form",
+          "source": "",
+          "enabled": true,
+          "sdk_version": 1,
+          "signatures": [
+            [
+              "HR",
+              0,
+              "UInt16",
+              "big",
+              1
+            ],
+            [
+              "HR",
+              10,
+              "UInt16",
+              "big",
+              1
+            ]
+          ],
+          "checked_digest": "239dbf1190aaa38c20db68c074e27e556a278f4691406adb2d4d25f38f999945"
+        }
+      ]
+    }
+  ]
+}

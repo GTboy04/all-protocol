@@ -6,9 +6,12 @@ from .server_model import ModbusServerTarget, ServerPlan
 
 
 class ModbusServerAdapter:
+    plan_type = ServerPlan
+    server_type = TcpServer
+
     def __init__(self, plan: object, callbacks: ServerCallbacks):
-        if not isinstance(plan, ServerPlan):
-            raise ValueError("需要 Modbus TCP 服务端方案")
+        if not isinstance(plan, self.plan_type):
+            raise ValueError("需要匹配协议的 Modbus 服务端方案")
         self._plan = plan
         self._callbacks = callbacks
         self._server: TcpServer | None = None
@@ -36,7 +39,7 @@ class ModbusServerAdapter:
 
     async def bind(self):
         committed = self._callbacks.committed if any(station.extensions for station in self._plan.stations) else None
-        self._server = TcpServer(self._plan, self._changed, self._record, self._callbacks.fault, committed)
+        self._server = self.server_type(self._plan, self._changed, self._record, self._callbacks.fault, committed)
         if self._initial_units is not None:
             self._server.context.active = set(self._initial_units)
         await self._server.bind()
@@ -49,14 +52,14 @@ class ModbusServerAdapter:
 
     def read_current(self, target: object) -> Value:
         if not isinstance(target, ModbusServerTarget) or self._server is None:
-            raise ValueError("需要正在监听的 Modbus TCP 点位")
+            raise ValueError("需要正在监听的 Modbus 点位")
         if not self.is_target_active(target):
             raise ValueError("从站未启动")
         return self._server.read_current(target.unit_id, target.area, target.offset)
 
     def write_current(self, target: object, value: Value):
         if not isinstance(target, ModbusServerTarget) or self._server is None:
-            raise ValueError("需要正在监听的 Modbus TCP 点位")
+            raise ValueError("需要正在监听的 Modbus 点位")
         if not self.is_target_active(target):
             raise ValueError("从站未启动")
         self._server.set_current(target.unit_id, target.area, target.offset, value)

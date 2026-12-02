@@ -12,7 +12,8 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from all_protocol.adapters.modbus_rtu.client import ModbusRtuClient
-from all_protocol.ui.modbus_rtu_form import ModbusRtuForm
+from all_protocol.adapters.modbus_rtu.tcp_client import ModbusRtuTcpClient
+from all_protocol.ui.modbus_rtu_form import ModbusRtuForm, ModbusRtuTcpForm
 from all_protocol.adapters.modbus_tcp.client import ModbusTcpClient
 from all_protocol.adapters.s7.client import S7Client
 from all_protocol.adapters.opcua.client import OpcUaClient
@@ -39,6 +40,8 @@ def main() -> int:
         DesktopProtocol(ProtocolRegistration("modbus-tcp", "Modbus TCP", ModbusTcpClient, True), ModbusTcpForm),
         DesktopProtocol(ProtocolRegistration("s7", "Siemens S7（ISO-on-TCP）", S7Client, True), S7Form),
         DesktopProtocol(ProtocolRegistration("modbus-rtu", "Modbus RTU", ModbusRtuClient, True), ModbusRtuForm),
+        DesktopProtocol(ProtocolRegistration("modbus-rtu-tcp", "Modbus RTU over TCP", ModbusRtuTcpClient, True),
+                        ModbusRtuTcpForm),
         DesktopProtocol(ProtocolRegistration("opcua", "OPC UA（预览）",
                                             lambda config, events: OpcUaClient(config, events, ua_identities), True),
                         lambda: OpcUaForm(ua_identities)),

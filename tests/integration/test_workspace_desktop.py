@@ -311,6 +311,11 @@ def test_project_report_exports_the_preview_snapshot_while_both_devices_poll(wor
         client.point_table_pane.poll_button.click()
     wait_for(lambda: {entry.device_id for entry in client.report_log().entries if entry.operation == "读取"} == {"mb", "s7"})
 
+    # Server journals arrive in independent batches. A client reply does not
+    # imply both server logs are already visible to the snapshot provider.
+    wait_for(lambda: all(pane.report_log().entries for registration, pane in window.servers.panes()
+                         if registration.key in ("modbus-tcp", "s7")))
+
     window.report_button.click()
     dialog = window._report
     assert not dialog.packets.isChecked() and not dialog.export_button.isEnabled()

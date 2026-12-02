@@ -1,0 +1,3 @@
+﻿id,name,area,address_offset,data_type,unit,scale,offset,precision,description,unit_id,db,bit,order,bit_definitions
+point-modbus-rtu,状态值,HR,2,Float32,℃,0.1,-2,2,"说明含逗号,引号""及
+换行",4,,,swap_words,

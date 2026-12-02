@@ -1,5 +1,6 @@
 from pymodbus.client import AsyncModbusTcpClient
 from pymodbus.exceptions import ModbusException
+from pymodbus.framer import FramerType
 
 from ...application.contracts import ClientError, ClientEvents, ErrorKind
 from .model import ModbusTcpConfig
@@ -7,6 +8,8 @@ from .common import ModbusClient
 
 
 class ModbusTcpClient(ModbusClient):
+    framer_type = FramerType.SOCKET
+
     def __init__(self, config: object, events: ClientEvents):
         if not isinstance(config, ModbusTcpConfig):
             raise ClientError(ErrorKind.INPUT, "连接配置与 Modbus TCP 不匹配")
@@ -16,7 +19,7 @@ class ModbusTcpClient(ModbusClient):
         self._partial_response = b""
         self._transaction_id = 0
         self._client = AsyncModbusTcpClient(
-            config.host, port=config.port, timeout=config.timeout_ms / 1000,
+            config.host, port=config.port, framer=self.framer_type, timeout=config.timeout_ms / 1000,
             retries=0, reconnect_delay=0, trace_packet=self._trace_packet,
             trace_connect=self._trace_connect,
         )

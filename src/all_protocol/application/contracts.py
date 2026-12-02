@@ -191,6 +191,87 @@ class JournalEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class OperationResult:
+    """What one queued operation actually achieved.
+
+    ``Session.execute`` used to return ``entry.error is None``, which collapses
+    three separate questions into one bit:
+
+    * did the device answer the write (:attr:`answered` / :attr:`accepted`),
+    * did the read-back agree (:attr:`verified`),
+    * did the caller's expectation hold - not modelled in this codebase yet,
+      and deliberately not invented here.
+
+    ``successful`` keeps the old bit verbatim so ``if await session.execute(...)``
+    behaves exactly as before; the layers add information without changing it.
+    """
+
+    successful: bool = True
+    operation: str = ""
+    target: str = ""
+    error: ErrorKind | None = None
+    detail: str = ""
+    request_id: int | None = None
+    write: WriteResult | None = None
+    verification: VerificationResult | None = None
+
+    def __bool__(self) -> bool:
+        return self.successful
+
+    @property
+    def answered(self) -> bool | None:
+        """Whether the device replied to the write; None when nothing was written."""
+        if self.write is None:
+            return None
+        return self.write.status in (WriteStatus.ACKNOWLEDGED, WriteStatus.REJECTED)
+
+    @property
+    def accepted(self) -> bool | None:
+        """Whether the device accepted the write; None when nothing was written."""
+        if self.write is None:
+            return None
+        return self.write.status == WriteStatus.ACKNOWLEDGED
+
+    @property
+    def verified(self) -> bool | None:
+        """Whether the read-back agreed; None when no verification ran."""
+        if self.verification is None:
+            return None
+        return self.verification.status == VerificationStatus.MATCH
+
+    def merge(self, other: "OperationResult") -> "OperationResult":
+        """Fold one item's result into an operation-level summary.
+
+        The first failure wins, because that is the one worth reporting; the
+        first write or verification seen is kept so a table snapshot still
+        surfaces evidence for the item that carried it.
+        """
+        return OperationResult(
+            successful=self.successful and other.successful,
+            operation=self.operation or other.operation,
+            target=self.target or other.target,
+            error=self.error if self.error is not None else other.error,
+            detail=self.detail or other.detail,
+            request_id=self.request_id if self.request_id is not None else other.request_id,
+            write=self.write if self.write is not None else other.write,
+            verification=self.verification if self.verification is not None else other.verification,
+        )
+
+    @classmethod
+    def from_entry(cls, entry: JournalEntry) -> "OperationResult":
+        return cls(
+            successful=entry.error is None,
+            operation=entry.operation,
+            target=entry.target,
+            error=entry.error,
+            detail=entry.detail,
+            request_id=entry.request_id,
+            write=entry.write,
+            verification=entry.verification,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ReadUpdate:
     command: Command
     entry: JournalEntry

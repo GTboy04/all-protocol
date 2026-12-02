@@ -1,5 +1,7 @@
 # 开发交接摘要
 
+当前架构规划入口更新于 2026-11-20，评审基线 `9b42f8c`：[架构评审](architecture-review.md)、[详细设计](architecture-design.md)、[开发与验收计划](development-roadmap.md)。本组文档已完成，运行代码整改待实施。当前 R21、单点重置、项目 v10 与 Windows 构建状态以 README 和 [R21 交付记录](requirements/R21-scenario-extensions.md) 为准；下文为保留的历史交接记录，不代表当前分支或最新格式状态。
+
 2026-11-15。完整路线见 [需求索引](requirements/README.md)，此处只保留续做所需状态。
 
 - 技术：Python 3.12 / PySide6 / asyncio，Modbus TCP 与 S7 双端；R11 增加 Modbus RTU 预览版及 pyserial 3.5。
@@ -29,3 +31,7 @@
 - 2026-11-15 后续开发 R13 软件与用户追加的 R20，位于 `codex/r13-runtime-reliability`，保留承接的 R11/R12 未提交工作。新增设备级可控重连、读取采集恢复、订阅保活与值时间区分，以及点位多行功能描述、设备内跨点表搜索定位和报告描述。自定义恢复配置使用项目 v6 / SQLite user_version 3，点表沿用已有 `description`。现场硬件、厂商设备与 24 小时稳定性仍待验收，R14–R19 保持规划状态。实现及验证见 [R13 阶段交付记录](r13-runtime-reliability.md)，点位功能见 [R20](requirements/R20-point-definitions.md)。
 
 - R13/R20 软件全量回归 **406 通过、3 跳过**；`git diff --check`、Windows 构建及离屏基础启动检查通过。构建输出 `dist/r13/AllProtocol/AllProtocol.exe`，不覆盖原有 `dist/AllProtocol`。测试固定 QApplication 生命周期并在 GUI 线程清理旧对象，防止全量用例中 Qt 窗口回收导致的原生退出。未提交、合并或推送。
+
+- 2026-12-01 阶段 A 与阶段 B 前三项完成，分支 `codex/performance-baseline`，工作区干净。阶段 A 为纯重构：运行时状态从 `MainWindow` 的 9 个 `device_id` 字典搬到 `application/projection.py`，绑定设备与后台设备不再走两条路径；`OperationResult` 恢复写入应答与回读两层语义；`IoBridge.submit` 返回句柄；客户端日志改为后台批量写入（`ui/journal_writer.py`）；关闭收敛为 `_begin_shutdown` 单一入口。验收记录见[阶段 A 验收](stage-a-acceptance-20261201.md)，其中记录了一处测试全绿时仍存在的缺陷（日志线程可被单条坏记录杀死）。阶段 B 已交付 R14 的数据层：独立录制文件格式（[格式说明](recording-format.md)）、`application/recorder.py` 把全设备事件流写成录制、离线查看与 CSV 导出（`ui/recording_dialog.py`）。实时趋势与 R15 用例执行器尚未开始。
+
+- 2026-12-02 阶段 B 完成，分支 `codex/performance-baseline`，工作区干净，全量 **674 通过、3 跳过**。新增实时趋势：[趋势说明](trends.md)。数据层 `application/trends.py` 为订阅点位保留 600 样本环形历史（最多 8 条），失败读取记 `None` 而不是回填上次有效值，`segments()` 在非有效样本处断线，降采样取每桶极值以保住单周期尖峰。绘制层 `ui/trend_view.py` 自绘（PySide6-Essentials 无 QtCharts），时间轴为固定 120 秒窗口且右端锚定当前时间，设备停答时表现为右侧空白而不是冻结。趋势与录制器消费同一条全设备事件流，后台设备也保留历史；设备移除时其序列一并清除。阶段 B 至此交付完毕（录制格式、运行时接入、离线查询与 CSV、实时趋势）。阶段 C（协议注册、用例执行器、触发取证）与现场硬件验收尚未开始。

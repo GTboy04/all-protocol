@@ -223,7 +223,7 @@ def decode_packet(protocol: str, data: bytes, *, request: bool) -> list[PacketFi
             raise ParseError(0, "空报文")
         if protocol == "modbus-tcp":
             _modbus(data, request, fields)
-        elif protocol == "modbus-rtu":
+        elif protocol in ("modbus-rtu", "modbus-rtu-tcp"):
             _rtu(data, request, fields)
         elif protocol == "s7":
             _s7(data, fields)

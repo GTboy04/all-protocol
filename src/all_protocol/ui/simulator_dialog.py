@@ -5,19 +5,21 @@ from uuid import uuid4
 from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit
 
 from ..adapters.modbus_tcp.server_model import ServerPlan
-from ..adapters.modbus_rtu.server_model import RtuServerPlan
+from ..adapters.modbus_rtu.server_model import RtuServerPlan, RtuTcpServerPlan
 from ..adapters.s7.server_model import S7ServerPlan
 from ..adapters.opcua.server_model import UaServerPlan
 from ..project import ProjectSimulator, SERVER_NAMES
 from .widgets import EditDialog, spinbox
 
 
-PLANS = {"modbus-tcp": ServerPlan, "modbus-rtu": RtuServerPlan, "s7": S7ServerPlan, "opcua": UaServerPlan}
+PLANS = {"modbus-tcp": ServerPlan, "modbus-rtu": RtuServerPlan, "s7": S7ServerPlan, "opcua": UaServerPlan,
+         "modbus-rtu-tcp": RtuTcpServerPlan}
 HINTS = {
     "s7": "每台 PLC 使用独立 IP / 端口，点位、当前值和启停互相独立。客户端须连接对应端点。",
     "modbus-tcp": "模拟独立 TCP 设备时添加服务；同一网关下多台设备可在原服务中「新增从站」，用 Unit ID 区分。",
     "modbus-rtu": "同一串口总线的多台设备应在原服务中「新增从站」，用站号区分。只有另一条总线才需添加服务，串口不能重复占用。",
-    "opcua": "独立 OPC UA 服务使用不同端口，各自拥有独立节点和订阅。模拟端仅支持本机回环地址；启动前须选择模拟模式并配置节点。",
+    "modbus-rtu-tcp": "客户端通过 IP 和端口连接，直接收发带 CRC 的 RTU 帧。同一端点可通过不同站号模拟多台设备。",
+    "opcua": "独立 OPC UA 服务各自拥有节点和订阅。局域网联调时请选择本机网卡的 IP；启动前须选择模拟模式并配置节点。",
 }
 
 

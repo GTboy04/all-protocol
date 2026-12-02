@@ -17,6 +17,7 @@ from all_protocol.application.contracts import (
     ProtocolRegistration, ReadUpdate, TableReadUpdate,
 )
 from all_protocol.application.sampling import Quality
+from all_protocol.application.recording import Recording
 from all_protocol.point_tables import PointDefinition, PointTable
 from all_protocol.project import Project, ProjectDevice, ProjectFile, ProjectWorkspace
 from all_protocol.storage import ConnectionProfile
@@ -251,8 +252,12 @@ def test_closing_workbench_drains_all_clients_before_thread_stops(devices):
     QTimer.singleShot(0, discard)
     home.project_window.close()
     wait_for(lambda: not bridge._thread.is_alive())
-    app.processEvents()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # The window closes only once both bridges report stopped, and it is
+    # deleted through DeferredDelete, so keep pumping until it is really gone.
+    deadline = monotonic() + 3
+    while home.project_window is not None and monotonic() < deadline:
+        QTest.qWait(10)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     assert all(client.closed == 1 for client in clients)
     assert home.project_window is None
 
@@ -320,3 +325,123 @@ def test_draft_cannot_overwrite_live_device_connection_parameters(devices):
     assert not home._capture_client() and "先断开" in errors[-1]
     assert next(item.profile for item in workspace.project.devices if item.id == "s7") == original
     window._form.connection.host.clear()
+
+
+def test_recording_puts_every_device_in_one_file(devices, tmp_path):
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    path = tmp_path / "session.aprec"
+
+    assert window.start_recording(path)
+    assert window.record_button.text() == "停止录制"
+    first = {device: window._sample_stores[device].samples[f"{device}-table", f"{device}-point"].request_id
+             for device in ("mb", "s7")}
+    wait_for(lambda: all(window._sample_stores[device].samples[f"{device}-table", f"{device}-point"].request_id
+                         > first[device] for device in ("mb", "s7")))
+    assert window.stop_recording()
+    assert window.record_button.text() == "开始录制"
+
+    with Recording(path) as recording:
+        devices_seen = {item.device_id for item in recording.devices()}
+        samples = tuple(recording.samples())
+        assert not recording.interrupted
+        assert recording.meta.end_reason == "用户停止"
+
+    assert devices_seen == {"mb", "s7"}, "the bound device must not be the only one recorded"
+    assert {item.device_id for item in samples} == {"mb", "s7"}
+    assert all(item.quality == "有效" for item in samples)
+
+
+def test_recording_marks_a_disconnect_as_a_gap(devices, tmp_path):
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    path = tmp_path / "drop.aprec"
+
+    assert window.start_recording(path)
+    window.disconnect_all_button.click()
+    wait_for(lambda: all(state.connection != ConnectionState.ONLINE
+                         for state in window._device_states.values()))
+    assert window.stop_recording()
+
+    with Recording(path) as recording:
+        gaps = recording.gaps()
+        marks = recording.marks()
+    assert {gap.reason for gap in gaps} == {"设备断开"}
+    assert {gap.device_id for gap in gaps} == {"mb", "s7"}
+    assert any(mark.kind == "异常" for mark in marks) or marks == ()
+
+
+def test_closing_the_workbench_finishes_an_open_recording(devices, tmp_path):
+    app, home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    path = tmp_path / "shutdown.aprec"
+    assert window.start_recording(path)
+    bridge = window._bridge
+
+    def discard():
+        dialog = app.activeModalWidget()
+        next(button for button in dialog.buttons()
+             if dialog.buttonRole(button) == QMessageBox.ButtonRole.DestructiveRole).click()
+
+    QTimer.singleShot(0, discard)
+    home.project_window.close()
+    wait_for(lambda: not bridge._thread.is_alive())
+    assert window._recorder is None
+
+    with Recording(path) as recording:
+        assert not recording.interrupted, "a normal exit must not look like a crash"
+        assert recording.meta.end_reason == "程序退出"
+
+
+def test_trend_charts_a_device_that_is_not_on_screen(devices):
+    """The point of the projection: a background device keeps its own history."""
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    key = ("mb", "mb-table", "mb-point")
+    window.point_views.setCurrentIndex(2)
+    window.trend_pane.device_box.setCurrentIndex(window.trend_pane.device_box.findData("mb"))
+    window.trend_pane._fill_tables()
+    window.trend_pane._fill_points()
+    window.trend_pane._add()
+    assert window._trends.subscribed() == (key,)
+
+    before = len(window._trends.series(key))
+    wait_for(lambda: len(window._trends.series(key)) > before + 1)
+
+    assert window._active_device_id == "s7", "the charted device is not the one on screen"
+    series = window._trends.series(key)
+    assert {sample.value for sample in series} == {235}, "the background device's own values"
+    assert all(sample.quality is Quality.GOOD for sample in series)
+
+
+def test_a_trend_keeps_growing_after_the_operator_switches_device(devices):
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    key = ("mb", "mb-table", "mb-point")
+    assert window._trends.subscribe(key)
+    before = len(window._trends.series(key))
+    wait_for(lambda: len(window._trends.series(key)) > before)
+
+    choose(window, "modbus-tcp")
+    assert window._active_device_id == "mb"
+    seen = len(window._trends.series(key))
+    wait_for(lambda: len(window._trends.series(key)) > seen)
+
+
+def test_removing_a_device_drops_its_trend(devices):
+    _app, _home, window, _workspace, _clients, *_rest = devices
+    start_both(window)
+    key = ("s7", "s7-table", "s7-point")
+    window.trend_pane.device_box.setCurrentIndex(window.trend_pane.device_box.findData("s7"))
+    window.trend_pane._fill_tables()
+    window.trend_pane._fill_points()
+    window.trend_pane._add()
+    wait_for(lambda: window._trends.series(key))
+
+    window.disconnect_all_button.click()
+    wait_for(lambda: all(state.connection != ConnectionState.ONLINE
+                         for state in window._device_states.values()))
+    window._pending_removals["s7"] = window._history.workspace.project.devices[1].profile
+    window._complete_removal("s7")
+
+    assert window._trends.subscribed() == (), "a removed device must not keep a charted series"

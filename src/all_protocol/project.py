@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from .adapters.modbus_rtu.model import ModbusRtuConfig, ModbusRtuTarget
-from .adapters.modbus_rtu.server_model import RtuServerPlan
-from .adapters.modbus_tcp.model import Area, ModbusTarget, ModbusTcpConfig, data_types
+from .adapters.modbus_rtu.model import ModbusRtuConfig
+from .adapters.modbus_rtu.server_model import RtuServerPlan, RtuTcpServerPlan
+from .adapters.modbus_tcp.model import Area, ModbusTcpConfig, data_types
 from .adapters.modbus_tcp.server_model import ServerPlan
 from .adapters.modbus_tcp.values import DataType, RegisterOrder
 from .adapters.s7.model import Area as S7Area, DataType as S7DataType, S7Config, S7Target
@@ -17,12 +17,13 @@ from .adapters.opcua.model import OpcUaConfig
 from .adapters.opcua.server_model import UaServerPlan
 from .application.contracts import ClientError
 from .application.recovery import RecoveryPolicy, PREFIX as RECOVERY_PREFIX
-from .point_tables import PointTable, decode_table, table_record, decode_target
+from .point_tables import MODBUS_TARGET_TYPES, PointTable, decode_table, table_record, decode_target
 from .database import SQLITE_HEADER, encode_project_database, decode_project_database
 from .storage import (
     ConnectionProfile, LocalHistory, ServerStorage, S7ServerStorage,
     RtuServerStorage, decode_rtu_plan, encode_rtu_plan, _load_profile, _locked, _replace_file, decode_modbus_plan, decode_s7_plan, encode_modbus_plan, encode_s7_plan,
     UaServerStorage, decode_ua_plan, encode_ua_plan,
+    RtuTcpServerStorage, decode_rtu_tcp_plan, encode_rtu_tcp_plan,
 )
 
 
@@ -45,15 +46,15 @@ def validate_profile(profile: ConnectionProfile):
             raise ValueError("设备端点与连接字段不一致")
         return config
     rtu = profile.protocol == "modbus-rtu"
+    target_type = MODBUS_TARGET_TYPES.get(profile.protocol)
     common = ("timeout_ms", "offset", "count") + (("baudrate", "stopbits") if rtu else ("port",))
-    extra = ("unit_id",) if profile.protocol in ("modbus-tcp", "modbus-rtu") else ("rack", "slot", "db", "bit")
+    extra = ("unit_id",) if target_type else ("rack", "slot", "db", "bit")
     if not isinstance(fields.get("serial_port" if rtu else "host"), str) or any(type(fields.get(key)) is not int for key in common + extra):
         raise ValueError("设备字段类型无效")
-    if profile.protocol in ("modbus-tcp", "modbus-rtu"):
+    if target_type:
         config = (ModbusRtuConfig(*(fields[key] for key in ("serial_port", "baudrate", "parity", "stopbits", "timeout_ms")))
                   if rtu else ModbusTcpConfig(fields["host"], fields["port"], fields["timeout_ms"]))
         area = Area(fields["area"])
-        target_type = ModbusRtuTarget if rtu else ModbusTarget
         target = target_type(fields["unit_id"], area, fields["offset"], fields["count"],
                              DataType(fields.get("data_type", data_types(area)[0])),
                              RegisterOrder(fields.get("order", RegisterOrder.BIG)))
@@ -78,9 +79,11 @@ class ProjectDevice:
 
 
 SERVER_FIELDS = {"modbus-tcp": "modbus", "s7": "s7", "modbus-rtu": "rtu", "opcua": "ua"}
-SERVER_NAMES = {"modbus-tcp": "Modbus TCP", "s7": "Siemens S7", "modbus-rtu": "Modbus RTU", "opcua": "OPC UA（本机模拟）"}
+SERVER_NAMES = {"modbus-tcp": "Modbus TCP", "s7": "Siemens S7", "modbus-rtu": "Modbus RTU",
+                "opcua": "OPC UA（模拟）", "modbus-rtu-tcp": "Modbus RTU over TCP"}
 SERVER_CODECS = {"modbus-tcp": (encode_modbus_plan, decode_modbus_plan), "s7": (encode_s7_plan, decode_s7_plan),
-                 "modbus-rtu": (encode_rtu_plan, decode_rtu_plan), "opcua": (encode_ua_plan, decode_ua_plan)}
+                 "modbus-rtu": (encode_rtu_plan, decode_rtu_plan), "opcua": (encode_ua_plan, decode_ua_plan),
+                 "modbus-rtu-tcp": (encode_rtu_tcp_plan, decode_rtu_tcp_plan)}
 
 
 @dataclass(frozen=True)
@@ -349,6 +352,11 @@ class ProjectWorkspace:
         profiles = history.profiles()
         project = Project(name, modbus=ServerStorage(directory).load_plan(), s7=S7ServerStorage(directory).load_plan(),
                           rtu=RtuServerStorage(directory).load_plan(), ua=UaServerStorage(directory).load_plan())
+        rtu_tcp = RtuTcpServerStorage(directory).load_plan()
+        if rtu_tcp != RtuTcpServerPlan():
+            protocol = "modbus-rtu-tcp"
+            item = ProjectSimulator(protocol, SERVER_NAMES[protocol], protocol, rtu_tcp)
+            project = replace(project, simulators=project_simulators(project) + (item,))
         for profile in reversed(profiles):
             project = project.remember(profile)
         project = decode_project(project_record(project))

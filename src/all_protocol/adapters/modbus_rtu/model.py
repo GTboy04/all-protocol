@@ -5,6 +5,9 @@ from ..modbus_tcp.model import ModbusTarget
 from ...application.contracts import ClientError, ErrorKind
 
 
+RTU_TCP_DEFAULT_PORT = 1503
+
+
 def normalize_port(port: str) -> str:
     if not isinstance(port, str):
         raise ClientError(ErrorKind.INPUT, "串口名称必须为文本")
@@ -47,3 +50,8 @@ class ModbusRtuTarget(ModbusTarget):
         if type(self.unit_id) is not int or not 1 <= self.unit_id <= 247:
             raise ClientError(ErrorKind.INPUT, "RTU 站号必须在 1–247 之间，不支持广播")
         return ModbusTarget.validate(self, values)
+
+
+@dataclass(frozen=True, slots=True)
+class ModbusRtuTcpTarget(ModbusRtuTarget):
+    pass

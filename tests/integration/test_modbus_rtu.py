@@ -5,6 +5,7 @@ from datetime import datetime
 
 import pytest
 import serial
+from benchmarks.serial_cable import SerialCable
 from pymodbus.framer.rtu import FramerRTU
 
 from all_protocol.adapters.modbus_rtu.client import ModbusRtuClient
@@ -25,35 +26,10 @@ from all_protocol.storage import RtuServerStorage, ConnectionProfile, LocalHisto
 
 @pytest.fixture
 def cable(monkeypatch):
-    ports = {}
     traffic = []
-
-    class Port:
-        def __init__(self, name, **kwargs):
-            if name in ports and ports[name].is_open:
-                raise serial.SerialException("busy")
-            self.name, self.is_open = name, True
-            self.data = bytearray()
-            ports[name] = self
-        @property
-        def in_waiting(self):
-            return len(self.data)
-        def read(self, size):
-            result = bytes(self.data[:size])
-            del self.data[:size]
-            return result
-        def write(self, data):
-            traffic.append((self.name, bytes(data)))
-            peer = ports.get("COM2" if self.name == "COM1" else "COM1")
-            if peer and peer.is_open:
-                peer.data.extend(data)
-            return len(data)
-        def close(self):
-            self.is_open = False
-        def reset_input_buffer(self):
-            self.data.clear()
-    monkeypatch.setattr(serial, "serial_for_url", Port)
-    return ports, traffic
+    link = SerialCable("COM1", "COM2", lambda name, data: traffic.append((name, data)))
+    monkeypatch.setattr(serial, "serial_for_url", link.open)
+    return link.ports, traffic
 
 
 def plan():

@@ -82,6 +82,10 @@ def test_slow_disk_does_not_block_gui_or_protocol_and_shutdown_flushes(qt_applic
         assert all(thread != get_ident() for thread in writer_threads)
         assert sum(len(batch.events) for batch in batches) <= 500
         assert any(batch.clipped for batch in batches)
+        metrics = bridge.journal_snapshot()
+        assert metrics.received == metrics.persisted == 1000
+        assert metrics.visible_clipped == 500
+        assert metrics.dropped == metrics.failed == metrics.pending == metrics.in_flight == 0
     finally:
         release.set()
         heartbeat.stop()

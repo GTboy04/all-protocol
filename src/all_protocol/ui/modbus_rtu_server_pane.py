@@ -1,4 +1,4 @@
-from ..adapters.modbus_rtu.server_model import RtuServerPlan
+from ..adapters.modbus_rtu.server_model import RtuServerPlan, RtuTcpServerPlan
 from ..application.server_contracts import ListenerState
 from .modbus_server_pane import ModbusServerPane
 from .modbus_rtu_form import SerialConnectionForm
@@ -68,3 +68,9 @@ class ModbusRtuServerPane(ModbusServerPane):
     def show_workspace_values(self, current):
         super().show_workspace_values(current)
         self.serial.setVisible(not current)
+
+
+class ModbusRtuTcpServerPane(ModbusServerPane):
+    default_plan_type = RtuTcpServerPlan
+    max_unit_id = 247
+    independent_stations = False

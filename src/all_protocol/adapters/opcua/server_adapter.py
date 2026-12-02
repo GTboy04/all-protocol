@@ -33,10 +33,12 @@ class UaServerAdapter:
         self.server = server = Server()
         await server.init()
         server.set_endpoint(self.endpoint)
+        # Preserve the configured URL (including IPv6 brackets) when discovery omits its EndpointUrl.
+        server.set_match_discovery_client_ip(False)
         application_uri = f"urn:allprotocol:simulator:{self.plan.host}:{self.plan.port}"
         await server.set_application_uri(application_uri)
         await server.get_node(ua.ObjectIds.Server_ServerArray).write_value([application_uri])
-        server.set_server_name("AllProtocol 本机 OPC UA 模拟端")
+        server.set_server_name("AllProtocol OPC UA 模拟端")
         server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
         server.set_identity_tokens([ua.AnonymousIdentityToken])
         index = await server.register_namespace(self.plan.namespace_uri)

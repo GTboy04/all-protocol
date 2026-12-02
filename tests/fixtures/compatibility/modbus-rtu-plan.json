@@ -1,0 +1,39 @@
+{
+  "schema_version": 2,
+  "protocol": "modbus-rtu",
+  "stations": [
+    {
+      "unit_id": 4,
+      "name": "温度站",
+      "points": [
+        {
+          "area": "HR",
+          "offset": 2,
+          "initial": 25.5,
+          "name": "温度",
+          "data_type": "Float32",
+          "order": "swap_words"
+        }
+      ]
+    },
+    {
+      "unit_id": 5,
+      "name": "备用站",
+      "points": [
+        {
+          "area": "HR",
+          "offset": 0,
+          "initial": 7,
+          "name": "状态",
+          "data_type": null,
+          "order": "big"
+        }
+      ]
+    }
+  ],
+  "serial_port": "COM102",
+  "baudrate": 9600,
+  "parity": "E",
+  "stopbits": 1,
+  "timeout_ms": 3000
+}

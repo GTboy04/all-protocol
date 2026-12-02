@@ -312,7 +312,9 @@ def _row(*cells):
 
 
 def _source_name(source):
-    return {"client": "客户端", "modbus-tcp": "Modbus TCP 服务端", "s7": "S7 服务端", "modbus-rtu": "Modbus RTU 服务端", "opcua": "OPC UA 服务端"}.get(source, source)
+    return {"client": "客户端", "modbus-tcp": "Modbus TCP 服务端", "s7": "S7 服务端",
+            "modbus-rtu": "Modbus RTU 服务端", "opcua": "OPC UA 服务端",
+            "modbus-rtu-tcp": "Modbus RTU over TCP 服务端"}.get(source, source)
 
 
 def _record_row(record):

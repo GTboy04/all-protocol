@@ -1,0 +1,38 @@
+{
+  "format": "all-protocol-point-table",
+  "schema_version": 3,
+  "protocol": "opcua",
+  "table": {
+    "id": "table-opcua",
+    "device_id": "device-opcua",
+    "name": "运行参数",
+    "points": [
+      {
+        "id": "point-opcua",
+        "name": "状态值",
+        "target": {
+          "namespace_uri": "urn:example:allprotocol:compat",
+          "identifier_type": "s",
+          "identifier": "累计计数",
+          "data_type": "UInt64",
+          "count": 1
+        },
+        "unit": "",
+        "scale": 1,
+        "offset": 0,
+        "description": "说明含逗号,引号\"及\n换行",
+        "precision": 0,
+        "bit_definitions": [
+          {
+            "bit": 63,
+            "name": "最高位",
+            "zero": "清除",
+            "one": "置位"
+          }
+        ]
+      }
+    ],
+    "interval_ms": 750,
+    "stale_after_ms": 4500
+  }
+}

@@ -2,7 +2,7 @@
 
 ## 范围
 
-在客户端协议选择器加入「Siemens S7（ISO-on-TCP）」。首版用于对 PLC 的绝对地址做单次读写和轮询，支持经典 S7comm。验证使用本机模拟端，现场 PLC 兼容性需按具体 CPU 和固件联调。应用内的模拟端见 [多协议服务端设计](multi-protocol-server-design.md)。
+在客户端协议选择器加入「Siemens S7（ISO-on-TCP）」。首版用于对 PLC 的绝对地址做单次读写和轮询，支持经典 S7comm。验证使用本机模拟端，现场 PLC 兼容性需按具体 CPU 和固件联调。应用内的模拟端见 [多设备模拟指南](multi-device-simulation.md)；早期双协议设计见[历史归档](archive/README.md)。
 
 ## 连接和点位
 
